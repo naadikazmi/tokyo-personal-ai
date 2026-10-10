@@ -89,7 +89,8 @@ export async function streamChat(params: ChatParams, onDelta: (text: string) => 
     } finally { await reader.cancel().catch(() => {}); reader.releaseLock(); }
   } finally { clearTimeout(timeout); signal?.removeEventListener('abort', abort); controllers.delete(controller); }
 }
-export async function runResearchApi(userId: string, query: string, deep = false, previous = '', sourcesOnly = false) { return post<{ report: ResearchReport }>('/api/research', { userId, query, deep, previous, sourcesOnly, ...await getAIConfig() }); }
+export type ResearchSource = 'default' | 'wikipedia' | 'openlibrary';
+export async function runResearchApi(userId: string, query: string, deep = false, previous = '', sourcesOnly = false, source: ResearchSource = 'default') { return post<{ report: ResearchReport }>('/api/research', { userId, query, deep, previous, sourcesOnly, searchProvider: source === 'default' ? undefined : source, ...await getAIConfig() }); }
 export async function testSupabaseApi(_userId: string): Promise<{ ok: boolean; message: string }> { throw new Error('Use your signed-in session to verify cloud synchronization.'); }
 export async function executeBackendAction(type: string, payload: Record<string, string>) {
   const { approvalId } = await post<{ approvalId: string }>('/api/actions/approve', { type, payload });

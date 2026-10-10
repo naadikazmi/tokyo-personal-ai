@@ -17,6 +17,18 @@ test('HTTP routes enforce authentication, origin and lock boundaries', async t =
   assert.equal((await fetch(`${base}/api/security`, { headers })).status, 200);
   assert.equal((await fetch(`${base}/api/actions/execute`, { method: 'POST', headers, body: JSON.stringify({ type: 'list_files', payload: {} }) })).status, 403);
   assert.equal((await fetch(`${base}/api/memories`, { headers })).status, 404);
+  const researchBody = JSON.stringify({ query: 'architecture', searchProvider: 'openlibrary', sourcesOnly: true });
+  assert.equal((await fetch(`${base}/api/research`, { method: 'POST', headers, body: researchBody })).status, 403);
+  security.update({ permissions: { research_only: true } });
+  const networkFetch = global.fetch;
+  t.mock.method(global, 'fetch', async (url, options) => {
+    if (new URL(url).hostname === 'openlibrary.org') return Response.json({ docs: [{ key: '/works/OL123W', title: 'Architecture', author_name: ['An Author'] }] });
+    return networkFetch(url, options);
+  });
+  const researched = await fetch(`${base}/api/research`, { method: 'POST', headers, body: researchBody });
+  assert.equal(researched.status, 200);
+  assert.equal((await researched.json()).report.sources[0].url, 'https://openlibrary.org/works/OL123W');
+  assert.equal((await fetch(`${base}/api/research`, { method: 'POST', headers, body: JSON.stringify({ query: 'test', searchProvider: 'unknown', deep: true }) })).status, 400);
   const filePath = path.join(directory, 'fixture.pdf'); fs.writeFileSync(filePath, require('./pdf-fixture')());
   security.update({ permissions: { pdf_processing: true } });
   security.registerDocument(filePath);

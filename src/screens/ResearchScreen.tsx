@@ -5,7 +5,7 @@ import { downloadText } from '../lib/export';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
-import { runResearchApi } from '../lib/api';
+import { runResearchApi, type ResearchSource } from '../lib/api';
 import { logActivity } from '../lib/activity';
 import { confirmAction, notifyUser } from '../lib/dialogs';
 import { clearLocalResearchHistory, getLocalResearchHistory, saveLocalResearchReport } from '../lib/localDemo';
@@ -27,7 +27,8 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
   const [deep, setDeep] = useState(false);
-  const [sourcesOnly, setSourcesOnly] = useState(false);
+  const [sourcesOnly, setSourcesOnly] = useState(true);
+  const [source, setSource] = useState<ResearchSource>('wikipedia');
   const [followUp, setFollowUp] = useState(false);
   const [notes, setNotes] = useState('');
   useEffect(() => { setNotes(''); if (activeReport) AsyncStorage.getItem(`tokyo:${userId}:research-notes:${activeReport.id}`).then(value => setNotes(value || '')); }, [activeReport?.id, userId]);
@@ -59,7 +60,7 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
     setLoading(true);
     setErrorMessage('');
     try {
-      const { report } = await runResearchApi(userId, topic.trim(), deep, followUp ? activeReport?.result.short_summary || '' : '', sourcesOnly);
+      const { report } = await runResearchApi(userId, topic.trim(), deep, followUp ? activeReport?.result.short_summary || '' : '', sourcesOnly, source);
       await saveLocalResearchReport(userId, report);
       setActiveReport(report);
       setTopic('');
@@ -103,6 +104,14 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
       ) : null}
 
       <View style={styles.form}>
+        <View style={styles.sourceRow}>
+          {([{ id: 'wikipedia', label: 'Wikipedia' }, { id: 'openlibrary', label: 'Open Library' }, { id: 'default', label: 'Server default' }] as const).map(item => (
+            <Pressable key={item.id} accessibilityRole="radio" accessibilityState={{ checked: source === item.id }} disabled={loading} onPress={() => setSource(item.id)} style={[styles.sourceOption, source === item.id && styles.sourceSelected]}>
+              <Text style={styles.text}>{item.label}</Text>
+            </Pressable>
+          ))}
+        </View>
+        {source === 'openlibrary' ? <Text style={styles.help}>Book catalog records from Open Library. Full book text is not retrieved.</Text> : null}
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: sourcesOnly }} onPress={() => setSourcesOnly(!sourcesOnly)}><Text style={styles.text}>{sourcesOnly ? '[x]' : '[ ]'} Sources only (no AI synthesis)</Text></Pressable>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: deep }} onPress={() => setDeep(!deep)}><Text style={styles.text}>{deep ? '[x]' : '[ ]'} Deep research (multiple searches)</Text></Pressable>
         <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: followUp }} onPress={() => setFollowUp(!followUp)}><Text style={styles.text}>{followUp ? '[x]' : '[ ]'} Follow up on current report</Text></Pressable>
@@ -171,6 +180,9 @@ function List({ title, items }: { title: string; items: string[] }) {
 }
 
 const styles = StyleSheet.create({
+  sourceRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  sourceOption: { paddingVertical: spacing.sm, paddingHorizontal: spacing.sm, borderBottomWidth: 2, borderColor: 'transparent' },
+  sourceSelected: { borderColor: colors.primary },
   heading: {
     color: colors.text,
     fontSize: 22,

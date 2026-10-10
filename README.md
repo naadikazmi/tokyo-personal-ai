@@ -53,6 +53,12 @@ usable without AI credentials. Offline AI requires a working local Ollama model.
 ## Research
 
 Wikipedia encyclopedia search is available by default without an API key.
+Research also includes Open Library book search from the public-apis directory.
+Choose Wikipedia or Open Library in Research without editing `.env`. Sources only
+is selected initially so both work without AI credentials. Open Library returns
+book titles, authors, publication years and subjects, not the contents of books.
+Requests are limited to five records and spaced at least 1.1 seconds apart.
+The existing research permission, cancellation and audit controls apply.
 Select Sources only to retrieve excerpts without an AI provider. This is not a
 general web search or independent multi-source verification service.
 
@@ -66,6 +72,7 @@ The free API directory was used for discovery, not as a trust guarantee:
 [public-apis](https://github.com/public-apis/public-apis).
 Wikipedia uses the official [MediaWiki Search API](https://www.mediawiki.org/wiki/API:Search)
 and [TextExtracts](https://www.mediawiki.org/wiki/Extension:TextExtracts).
+Book lookup uses the official [Open Library Search API](https://openlibrary.org/dev/docs/api/search).
 Retain source attribution when exporting excerpts.
 
 ## Security

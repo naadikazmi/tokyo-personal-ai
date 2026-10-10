@@ -67,7 +67,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/api/research') {
-      return await withJob(req, res, 'research_only', async options => json(res, 200, await intelligence.research(body, options, query => searchWeb(query, options.signal))));
+      if (body.searchProvider !== undefined && !['wikipedia', 'openlibrary'].includes(body.searchProvider)) throw fail('Select a supported public research source.', 400, 'INVALID_SEARCH_PROVIDER');
+      return await withJob(req, res, 'research_only', async options => json(res, 200, await intelligence.research(body, options, query => searchWeb(query, options.signal, body.searchProvider))));
     }
 
     if (req.method === 'POST' && url.pathname === '/api/pdf/extract-file') {

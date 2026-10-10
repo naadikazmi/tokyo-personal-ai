@@ -15,7 +15,7 @@ Local browser data and the authoritative server security/audit store are separat
 | Providers | `server/providers.js`, `src/lib/api.ts`, `src/components/ConnectionSettings.tsx` | OpenAI Responses streaming; Claude, Gemini and loopback Ollama adapters; explicit configuration/errors |
 | Chat | `src/screens/ChatScreen.tsx`, `src/lib/assistant.ts`, `src/lib/conversations.ts` | Streaming, stop, edit, regenerate, local conversations/folders, action approvals |
 | Memory | `src/lib/memory.ts`, `src/lib/retrieval.ts`, `src/screens/MemoriesScreen.tsx` | Ranked lexical retrieval, categories, importance, last-access timestamps, stable sync IDs and delete tombstones |
-| Research | `server/search.js`, `server/intelligence.js`, `src/screens/ResearchScreen.tsx` | Free Wikipedia sources-only search, paid web-search adapters, model synthesis, citation-ID validation, follow-ups, multi-query research, notes/export |
+| Research | `server/search.js`, `server/intelligence.js`, `src/screens/ResearchScreen.tsx` | Free Wikipedia and Open Library sources-only search with an in-app selector, paid web-search adapters, model synthesis, citation-ID validation, follow-ups, multi-query research, notes/export |
 | PDFs | `src/lib/pdfNotes.ts`, `src/screens/PdfNotesScreen.tsx`, `server/intelligence.js`, `scripts/sync-pdf-worker.js` | Text extraction, all-chunk processing, notes/questions, sharing consent, local worker, Markdown download |
 | Study/coding/clipboard | Corresponding files under `src/screens/` | Real provider generation instead of canned templates |
 | Practice and progress | `src/components/StudyPractice.tsx`, `src/lib/study.ts`, `server/study.js` | Flip cards, scored MCQs, timed exams, saved study decks, weak-question review and strict model-output validation |
@@ -26,7 +26,7 @@ Local browser data and the authoritative server security/audit store are separat
 ## Verification
 
 - TypeScript check passed during implementation; rerun after any further edits.
-- 25 automated tests passed, including real loopback HTTP access-control tests,
+- 28 automated tests passed, including real loopback HTTP access-control tests,
   two-page PDF extraction, memory filtering, and quiz scoring/schema checks.
 - Live Wikipedia query returned five titled, source-linked excerpts.
 - Original portrait and chat controls inspected in the browser.
