@@ -1,438 +1,58 @@
 import { useEffect, useMemo, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
-
-import { PrimaryButton } from '../components/PrimaryButton';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { Screen } from '../components/Screen';
+import { PrimaryButton } from '../components/PrimaryButton';
+import { getLocalMemories, saveLocalMemory, toggleLocalMemory } from '../lib/localDemo';
+import { loadMemories, removeMemory, syncMemories } from '../lib/memory';
+import { rankMemories } from '../lib/retrieval';
+import { confirmAction } from '../lib/dialogs';
 import { logActivity } from '../lib/activity';
-import { confirmAction, notifyUser } from '../lib/dialogs';
-import { deleteLocalMemory, deleteLocalNote, getLocalMemories, getLocalNotes, isDemoUserId, saveLocalMemory, toggleLocalMemory } from '../lib/localDemo';
-import { getEffectivePermissionSettings } from '../lib/permissions';
-import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
 import { colors, spacing } from '../lib/theme';
-import type { LocalNote, Memory } from '../types/app';
-
-type Props = {
-  userId: string;
-};
-
-export function MemoriesScreen({ userId }: Props) {
+import type { Memory } from '../types/app';
+const categories: NonNullable<Memory['category']>[] = ['Personal', 'Work', 'Study', 'Ideas', 'Projects', 'Health', 'Research'];
+export function MemoriesScreen({ userId }: { userId: string }) {
   const [memories, setMemories] = useState<Memory[]>([]);
-  const [notes, setNotes] = useState<LocalNote[]>([]);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [search, setSearch] = useState('');
   const [title, setTitle] = useState('');
   const [content, setContent] = useState('');
   const [tags, setTags] = useState('');
-  const [source, setSource] = useState('manual');
-  const [search, setSearch] = useState('');
-  const [loading, setLoading] = useState(false);
-  const [memoryAllowed, setMemoryAllowed] = useState(true);
+  const [category, setCategory] = useState<NonNullable<Memory['category']>>('Personal');
+  const [importance, setImportance] = useState('5');
+  const [editing, setEditing] = useState<string>();
   const [notice, setNotice] = useState('');
-  const [mode, setMode] = useState<'Supabase' | 'Local'>('Local');
-
-  const loadMemories = async () => {
-    const permissions = await getEffectivePermissionSettings(userId);
-    setMemoryAllowed(permissions.memory_access);
-
-    if (!isSupabaseConfigured || isDemoUserId(userId)) {
-      setMode('Local');
-      setNotice('Local memory mode active — cloud sync is optional. Connect Supabase later to sync across devices.');
-      setMemories(await getLocalMemories(userId));
-      setNotes(await getLocalNotes(userId));
-      return;
-    }
-
-    const supabase = getSupabase();
-    if (!supabase) {
-      setMode('Local');
-      setMemories(await getLocalMemories(userId));
-      setNotes(await getLocalNotes(userId));
-      return;
-    }
-    const { data, error } = await supabase
-      .from('memories')
-      .select('*')
-      .eq('user_id', userId)
-      .order('updated_at', { ascending: false });
-
-    if (error) {
-      console.error('Could not load Supabase memories:', error);
-      setMode('Local');
-      setNotice('Local memory mode active — cloud sync is optional. Connect Supabase later to sync across devices.');
-      setMemories(await getLocalMemories(userId));
-      setNotes(await getLocalNotes(userId));
-      return;
-    }
-    setMode('Supabase');
-    setNotice('');
-    setMemories((data ?? []) as Memory[]);
-    setNotes(await getLocalNotes(userId));
+  const [busy, setBusy] = useState(false);
+  const [timeline, setTimeline] = useState(false);
+  useEffect(() => { getLocalMemories(userId).then(setMemories); loadMemories(userId).then(setMemories).catch(error => setNotice(error.message)); }, [userId]);
+  const visible = useMemo(() => search.trim() ? rankMemories(memories, search, 100, true) : [...memories].sort((a, b) => timeline ? b.created_at.localeCompare(a.created_at) : b.updated_at.localeCompare(a.updated_at)), [memories, search, timeline]);
+  const reset = () => { setTitle(''); setContent(''); setTags(''); setImportance('5'); setEditing(undefined); };
+  const save = async () => {
+    if (!title.trim() || !content.trim()) { setNotice('Add a title and memory content.'); return; }
+    const score = Number(importance);
+    if (!Number.isFinite(score) || score < 1 || score > 10) { setNotice('Importance must be between 1 and 10.'); return; }
+    setBusy(true);
+    try { setMemories(await saveLocalMemory(userId, { title: title.trim(), content: content.trim(), tags: tags.split(',').map(t => t.trim()).filter(Boolean), source: 'manual', category, importance: score }, editing)); await logActivity(userId, editing ? 'memory_updated' : 'memory_created', title); reset(); setNotice('Saved locally.'); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Save failed.'); }
+    finally { setBusy(false); }
   };
-
-  useEffect(() => {
-    loadMemories();
-  }, [userId]);
-
-  const filteredMemories = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return memories.filter((memory) => {
-      const haystack = [memory.title, memory.content, memory.source ?? '', ...(memory.tags ?? [])].join(' ').toLowerCase();
-      return !query || haystack.includes(query);
-    });
-  }, [memories, search]);
-
-  const filteredNotes = useMemo(() => {
-    const query = search.trim().toLowerCase();
-    return notes.filter((note) => {
-      const haystack = [note.title, note.content, note.source].join(' ').toLowerCase();
-      return !query || haystack.includes(query);
-    });
-  }, [notes, search]);
-
-  const resetForm = () => {
-    setEditingId(null);
-    setTitle('');
-    setContent('');
-    setTags('');
-    setSource('manual');
-  };
-
-  const payloadFromForm = () => ({
-    user_id: userId,
-    title: title.trim(),
-    content: content.trim(),
-    tags: tags
-      .split(',')
-      .map((tag) => tag.trim())
-      .filter(Boolean),
-    source: source.trim() || 'manual',
-  });
-
-  const saveMemory = async () => {
-    if (!title.trim() || !content.trim()) {
-      notifyUser('Missing details', 'Add a title and memory content.');
-      return;
-    }
-
-    setLoading(true);
-    const payload = payloadFromForm();
-
-    if (!isSupabaseConfigured || isDemoUserId(userId)) {
-      await saveLocalMemory(userId, payload, editingId ?? undefined);
-      setMode('Local');
-      setLoading(false);
-      logActivity(userId, editingId ? 'memory_updated' : 'memory_created', title.trim());
-      resetForm();
-      loadMemories();
-      return;
-    }
-
-    const supabase = getSupabase();
-    if (!supabase) {
-      await saveLocalMemory(userId, payload, editingId ?? undefined);
-      setMode('Local');
-      setLoading(false);
-      resetForm();
-      loadMemories();
-      return;
-    }
-    const { error } = editingId
-      ? await supabase.from('memories').update(payload).eq('id', editingId)
-      : await supabase.from('memories').insert(payload);
-    setLoading(false);
-
-    if (error) {
-      console.error('Could not save Supabase memory:', error);
-      await saveLocalMemory(userId, payload, editingId ?? undefined);
-      setMode('Local');
-      setNotice('Saved locally because Supabase memories are unavailable. Use Sync local memories after fixing Supabase.');
-    } else {
-      setMode('Supabase');
-      setNotice('');
-    }
-
-    logActivity(userId, editingId ? 'memory_updated' : 'memory_created', title.trim());
-    resetForm();
-    loadMemories();
-  };
-
-  const editMemory = (memory: Memory) => {
-    setEditingId(memory.id);
-    setTitle(memory.title);
-    setContent(memory.content);
-    setTags((memory.tags ?? []).join(', '));
-    setSource(memory.source ?? 'manual');
-  };
-
-  const deleteMemory = async (memory: Memory) => {
-    const confirmed = await confirmAction('Delete memory?', `Remove "${memory.title}" from saved memories?`, 'Delete');
-    if (!confirmed) return;
-
-    if (!isSupabaseConfigured || isDemoUserId(userId) || mode === 'Local') {
-      await deleteLocalMemory(userId, memory.id);
-      logActivity(userId, 'memory_deleted', memory.title);
-      loadMemories();
-      return;
-    }
-
-    const supabase = getSupabase();
-    if (!supabase) {
-      await deleteLocalMemory(userId, memory.id);
-      loadMemories();
-      return;
-    }
-    const { error } = await supabase.from('memories').delete().eq('id', memory.id);
-    if (error) {
-      console.error('Could not delete Supabase memory:', error);
-      setNotice('Delete failed in Supabase. No fake success was applied.');
-      return;
-    }
-
-    logActivity(userId, 'memory_deleted', memory.title);
-    loadMemories();
-  };
-
-  const toggleMemory = async (memory: Memory) => {
-    if (mode !== 'Local') {
-      setNotice('Memory enable/disable is currently local-only. Edit or delete Supabase memories from this screen.');
-      return;
-    }
-    await toggleLocalMemory(userId, memory.id);
-    logActivity(userId, 'memory_toggled', `${memory.title}: ${memory.enabled === false ? 'enabled' : 'disabled'}`);
-    loadMemories();
-  };
-
-  const deleteNote = async (note: LocalNote) => {
-    const confirmed = await confirmAction('Delete note?', `Remove "${note.title}" from local notes?`, 'Delete');
-    if (!confirmed) return;
-    await deleteLocalNote(userId, note.id);
-    logActivity(userId, 'note_deleted', note.title);
-    loadMemories();
-  };
-
-  const syncLocalMemories = async () => {
-    const supabase = getSupabase();
-    if (!supabase || !isSupabaseConfigured || isDemoUserId(userId)) {
-      setNotice('Supabase is not connected. Sync cannot run yet.');
-      return;
-    }
-    const local = await getLocalMemories(userId);
-    if (local.length === 0) {
-      setNotice('No local memories to sync.');
-      return;
-    }
-    const { error } = await supabase.from('memories').upsert(
-      local.map((memory) => ({
-        user_id: userId,
-        title: memory.title,
-        content: memory.content,
-        tags: memory.tags,
-        source: memory.source ?? 'local',
-      })),
-    );
-    if (error) {
-      console.error('Memory sync failed:', error);
-      setNotice(`Sync failed: ${error.message}`);
-      return;
-    }
-    setNotice('Local memories synced to Supabase.');
-    logActivity(userId, 'memory_sync_completed', `${local.length} memories`);
-    loadMemories();
-  };
-
-  return (
-    <Screen>
-      <Text style={styles.heading}>Memory Manager</Text>
-      <Text style={styles.help}>Memory mode: {mode}. Chat can only use memories when Memory access is enabled.</Text>
-      {!memoryAllowed ? (
-        <View style={styles.warning}>
-          <Text style={styles.warningText}>Memory permission is off. Chat will not use memories until access is enabled.</Text>
-        </View>
-      ) : null}
-      {notice ? <Text style={styles.notice}>{notice}</Text> : null}
-
-      <View style={styles.form}>
-        <TextInput
-          placeholder="Search memories"
-          placeholderTextColor={colors.muted}
-          value={search}
-          onChangeText={setSearch}
-          style={styles.input}
-        />
-        <TextInput
-          placeholder="Title"
-          placeholderTextColor={colors.muted}
-          value={title}
-          onChangeText={setTitle}
-          style={styles.input}
-        />
-        <TextInput
-          multiline
-          placeholder="Memory content"
-          placeholderTextColor={colors.muted}
-          value={content}
-          onChangeText={setContent}
-          style={[styles.input, styles.textArea]}
-        />
-        <TextInput
-          placeholder="Tags, comma separated"
-          placeholderTextColor={colors.muted}
-          value={tags}
-          onChangeText={setTags}
-          style={styles.input}
-        />
-        <TextInput
-          placeholder="Source"
-          placeholderTextColor={colors.muted}
-          value={source}
-          onChangeText={setSource}
-          style={styles.input}
-        />
-        <PrimaryButton disabled={loading} title={editingId ? 'Update memory' : 'Add memory'} onPress={saveMemory} />
-        {editingId ? <PrimaryButton tone="neutral" title="Cancel edit" onPress={resetForm} /> : null}
-        {mode === 'Local' && isSupabaseConfigured && !isDemoUserId(userId) ? <PrimaryButton tone="neutral" title="Sync local memories to Supabase" onPress={syncLocalMemories} /> : null}
-      </View>
-
-      {filteredMemories.length === 0 ? (
-        <Text style={styles.empty}>
-          {search.trim() ? 'No memories match your search.' : 'No memories yet. Add one above when you want the AI to remember something.'}
-        </Text>
-      ) : null}
-
-      {filteredMemories.map((memory) => (
-        <View key={memory.id} style={styles.card}>
-          <View style={styles.cardHeader}>
-            <View style={styles.cardTitleWrap}>
-              <Text style={styles.cardTitle}>{memory.title}</Text>
-              <Text style={styles.meta}>
-                {(memory.tags ?? []).join(', ') || 'No tags'} | Source: {memory.source ?? 'manual'} | {memory.enabled === false ? 'Inactive' : 'Active'}
-              </Text>
-            </View>
-          </View>
-          <Text style={styles.cardText}>{memory.content}</Text>
-          <View style={styles.actions}>
-            <PrimaryButton tone="neutral" title="Edit" onPress={() => editMemory(memory)} />
-            <PrimaryButton tone="neutral" title={memory.enabled === false ? 'Enable' : 'Disable'} onPress={() => toggleMemory(memory)} />
-            <PrimaryButton tone="danger" title="Delete" onPress={() => deleteMemory(memory)} />
-          </View>
-        </View>
-      ))}
-
-      <Text style={styles.sectionTitle}>Local notes</Text>
-      {filteredNotes.length === 0 ? (
-        <Text style={styles.empty}>
-          {search.trim() ? 'No notes match your search.' : 'No notes yet. Chat can create notes with “create a note that ...”.'}
-        </Text>
-      ) : null}
-      {filteredNotes.map((note) => (
-        <View key={note.id} style={styles.card}>
-          <Text style={styles.cardTitle}>{note.title}</Text>
-          <Text style={styles.meta}>Source: {note.source} | {new Date(note.created_at).toLocaleString()}</Text>
-          <Text style={styles.cardText}>{note.content}</Text>
-          <View style={styles.actions}>
-            <PrimaryButton tone="danger" title="Delete" onPress={() => deleteNote(note)} />
-          </View>
-        </View>
-      ))}
-    </Screen>
-  );
+  return <Screen>
+    <Text style={styles.heading}>Memories</Text>
+    <TextInput accessibilityLabel="Search memories" placeholder="What were my study goals?" placeholderTextColor={colors.muted} value={search} onChangeText={setSearch} style={styles.input} />
+    <View style={styles.row}><PrimaryButton title={timeline ? 'Recent changes' : 'Timeline'} tone="neutral" onPress={() => setTimeline(!timeline)} /><PrimaryButton title="Sync with cloud" tone="neutral" disabled={busy} onPress={async () => { if (!await confirmAction('Sync memories?', 'Upload local memories to your Supabase account and synchronize deletions?', 'Sync')) return; setBusy(true); try { await syncMemories(userId); setMemories(await loadMemories(userId)); setNotice('Cloud synchronization complete.'); } catch (error) { setNotice(error instanceof Error ? error.message : 'Sync failed.'); } finally { setBusy(false); } }} /></View>
+    {notice ? <Text accessibilityLiveRegion="polite" style={styles.notice}>{notice}</Text> : null}
+    <View style={styles.form}>
+      <TextInput accessibilityLabel="Memory title" placeholder="Title" placeholderTextColor={colors.muted} value={title} onChangeText={setTitle} style={styles.input} />
+      <TextInput accessibilityLabel="Memory content" placeholder="What should Tokyo remember?" placeholderTextColor={colors.muted} value={content} onChangeText={setContent} multiline style={[styles.input, { minHeight: 100 }]} />
+      <View style={styles.row}>{categories.map(value => <Pressable key={value} accessibilityRole="radio" accessibilityState={{ checked: category === value }} onPress={() => setCategory(value)}><Text style={[styles.text, category === value && styles.selected]}>{value}</Text></Pressable>)}</View>
+      <TextInput accessibilityLabel="Memory tags" placeholder="Tags, separated by commas" placeholderTextColor={colors.muted} value={tags} onChangeText={setTags} style={styles.input} />
+      <Text style={styles.text}>Importance (1-10)</Text><TextInput accessibilityLabel="Memory importance" keyboardType="numeric" value={importance} onChangeText={setImportance} style={styles.input} />
+      <View style={styles.row}><PrimaryButton title={editing ? 'Update memory' : 'Save memory'} disabled={busy} onPress={save} />{editing ? <PrimaryButton title="Cancel edit" tone="neutral" onPress={reset} /> : null}</View>
+    </View>
+    {visible.length === 0 ? <Text style={styles.text}>No matching memories.</Text> : null}
+    {visible.map(memory => <View key={memory.id} style={styles.item}>
+      <Text style={styles.headingSmall}>{memory.title}</Text><Text style={styles.meta}>{memory.category || 'Personal'} | Importance {memory.importance || 5} | {new Date(timeline ? memory.created_at : memory.updated_at).toLocaleDateString()} | {memory.enabled === false ? 'Excluded from AI' : 'Available to AI'}</Text>
+      <Text selectable style={styles.text}>{memory.content}</Text><Text style={styles.meta}>{memory.tags.join(', ')}{memory.last_accessed_at ? ` | Last used ${new Date(memory.last_accessed_at).toLocaleString()}` : ''}</Text>
+      <View style={styles.row}><PrimaryButton title="Edit" tone="neutral" onPress={() => { setEditing(memory.id); setTitle(memory.title); setContent(memory.content); setTags(memory.tags.join(', ')); setCategory(memory.category || 'Personal'); setImportance(String(memory.importance || 5)); }} /><PrimaryButton title={memory.enabled === false ? 'Include in AI' : 'Exclude from AI'} tone="neutral" onPress={async () => { setMemories(await toggleLocalMemory(userId, memory.id)); await logActivity(userId, 'memory_toggled', memory.title); }} /><PrimaryButton title="Delete" tone="danger" onPress={async () => { if (!await confirmAction('Delete memory?', memory.title, 'Delete')) return; await removeMemory(userId, memory.id); setMemories(await getLocalMemories(userId)); await logActivity(userId, 'memory_deleted', memory.title); }} /></View>
+    </View>)}
+  </Screen>;
 }
-
-const styles = StyleSheet.create({
-  heading: {
-    fontSize: 22,
-    fontWeight: '800',
-    color: colors.text,
-  },
-  help: {
-    marginTop: spacing.xs,
-    marginBottom: spacing.md,
-    color: colors.muted,
-    lineHeight: 20,
-  },
-  form: {
-    gap: spacing.sm,
-    marginBottom: spacing.lg,
-  },
-  input: {
-    minHeight: 48,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 8,
-    padding: spacing.md,
-    backgroundColor: colors.surface,
-    color: colors.text,
-  },
-  textArea: {
-    minHeight: 96,
-    textAlignVertical: 'top',
-  },
-  card: {
-    gap: spacing.sm,
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-  },
-  cardTitleWrap: {
-    flex: 1,
-  },
-  cardTitle: {
-    color: colors.text,
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  meta: {
-    marginTop: 2,
-    color: colors.muted,
-    fontSize: 12,
-  },
-  cardText: {
-    color: colors.text,
-    lineHeight: 20,
-  },
-  actions: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: spacing.sm,
-  },
-  empty: {
-    color: colors.muted,
-    padding: spacing.md,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.surface,
-  },
-  warning: {
-    padding: spacing.md,
-    marginBottom: spacing.md,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.warning,
-    backgroundColor: colors.warningSoft,
-  },
-  warningText: {
-    color: colors.warning,
-    fontWeight: '800',
-    lineHeight: 20,
-  },
-  sectionTitle: {
-    color: colors.text,
-    fontSize: 18,
-    fontWeight: '900',
-    marginTop: spacing.lg,
-    marginBottom: spacing.md,
-  },
-  notice: {
-    color: colors.warning,
-    marginBottom: spacing.md,
-    lineHeight: 20,
-  },
-});
+const styles = StyleSheet.create({ heading: { color: colors.text, fontSize: 24, fontWeight: '700' }, headingSmall: { color: colors.text, fontSize: 17, fontWeight: '700' }, text: { color: colors.text, lineHeight: 23 }, meta: { color: colors.muted, fontSize: 12, lineHeight: 20 }, input: { color: colors.text, padding: spacing.md, marginVertical: spacing.sm, borderWidth: 1, borderColor: colors.border, borderRadius: 6, backgroundColor: colors.surface }, form: { paddingVertical: spacing.lg, gap: spacing.sm, borderBottomWidth: 1, borderColor: colors.border }, row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md }, item: { borderBottomWidth: 1, borderColor: colors.border, paddingVertical: spacing.lg, gap: spacing.sm }, selected: { color: colors.primary, fontWeight: '700' }, notice: { color: colors.warning, paddingVertical: spacing.sm } });

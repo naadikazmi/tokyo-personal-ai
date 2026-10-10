@@ -39,6 +39,9 @@ export type Memory = {
   tags: string[];
   source: string | null;
   enabled?: boolean;
+  category?: 'Personal' | 'Work' | 'Study' | 'Ideas' | 'Projects' | 'Health' | 'Research';
+  importance?: number;
+  last_accessed_at?: string;
   created_at: string;
   updated_at: string;
 };
@@ -105,6 +108,7 @@ export type ChatMessage = {
   action?: PendingAction;
   action_result?: ActionResult;
   created_at?: string;
+  memory_ids?: string[];
 };
 
 export type ActionKind =

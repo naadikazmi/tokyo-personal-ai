@@ -42,19 +42,19 @@ export const permissionDefinitions: Array<{
     label: 'Research only',
     description: 'Allows source-grounded research through a configured search provider.',
     risk_level: 'low',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     key: 'study_mode',
     label: 'Study Mode',
-    description: 'Allows Tokyo to generate local explanations, exam answers, quizzes, and flashcards.',
+    description: 'Allows explanations, quizzes, and flashcards using your selected AI provider.',
     risk_level: 'low',
     defaultEnabled: true,
   },
   {
     key: 'coding_helper',
     label: 'Coding Helper',
-    description: 'Allows Tokyo to generate local code examples, explanations, debug checklists, and project plans.',
+    description: 'Allows code explanations, debugging, and refactoring using your selected AI provider.',
     risk_level: 'low',
     defaultEnabled: true,
   },
@@ -63,21 +63,21 @@ export const permissionDefinitions: Array<{
     label: 'Memory access',
     description: 'Allows chat to read relevant saved memories.',
     risk_level: 'medium',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     key: 'open_apps',
     label: 'Open apps',
     description: 'Allows approved requests to open common Windows apps such as Notepad, Calculator, Paint, Explorer, Chrome, or VS Code.',
     risk_level: 'medium',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     key: 'open_websites',
     label: 'Open websites',
     description: 'Allows approved requests to open websites in the default browser.',
     risk_level: 'medium',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     key: 'notes_access',
@@ -112,19 +112,19 @@ export const permissionDefinitions: Array<{
     label: 'Clipboard helper',
     description: 'Allows user-triggered clipboard paste, summarize, rewrite, and save-as-note helper actions.',
     risk_level: 'medium',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     key: 'pdf_processing',
     label: 'PDF processing',
     description: 'Allows local PDF text extraction, generated study notes, flashcards, quizzes, and saved PDF note sessions.',
     risk_level: 'medium',
-    defaultEnabled: true,
+    defaultEnabled: false,
   },
   {
     key: 'voice_placeholder',
-    label: 'Voice placeholder',
-    description: 'Shows future microphone and speaker controls without recording audio yet.',
+    label: 'Voice input and playback',
+    description: 'Allows explicitly requested browser speech recognition and speech playback. Browser recognition may use a cloud service.',
     risk_level: 'medium',
     defaultEnabled: false,
   },
@@ -233,6 +233,7 @@ export const defaultAvatars: Omit<AvatarProfile, 'id' | 'user_id' | 'created_at'
 
 const keyFor = (userId: string, name: string) => `tokyo:${userId}:${name}`;
 const now = () => new Date().toISOString();
+export const newId = () => globalThis.crypto?.randomUUID?.() || 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => { const n = Math.floor(Math.random() * 16); return (c === 'x' ? n : (n & 3) | 8).toString(16); });
 
 export type LocalAppSession = {
   mode: 'demo';
@@ -283,7 +284,7 @@ export async function getLocalMemories(userId: string) {
 
 export async function saveLocalMemory(
   userId: string,
-  memory: Pick<Memory, 'title' | 'content' | 'tags' | 'source'>,
+  memory: Pick<Memory, 'title' | 'content' | 'tags' | 'source'> & Partial<Pick<Memory, 'category' | 'importance' | 'enabled'>>,
   editingId?: string,
 ) {
   const memories = await getLocalMemories(userId);
@@ -297,7 +298,7 @@ export async function saveLocalMemory(
       )
     : [
         {
-          id: `${Date.now()}-memory`,
+          id: newId(),
           user_id: userId,
           ...memory,
           created_at: timestamp,
@@ -308,6 +309,16 @@ export async function saveLocalMemory(
 
   await writeJson(keyFor(userId, 'memories'), nextMemories);
   return nextMemories;
+}
+
+export async function replaceLocalMemories(userId: string, memories: Memory[]) {
+  await writeJson(keyFor(userId, 'memories'), memories);
+  return memories;
+}
+
+export async function recordMemoryAccess(userId: string, ids: string[]) {
+  const memories = await getLocalMemories(userId);
+  await replaceLocalMemories(userId, memories.map(memory => ids.includes(memory.id) ? { ...memory, last_accessed_at: now() } : memory));
 }
 
 export async function toggleLocalMemory(userId: string, memoryId: string) {
@@ -356,6 +367,13 @@ export async function applyLocalEmergencyLock(userId: string, locked: boolean) {
   const settings = await getLocalPermissionSettings(userId);
   return saveLocalPermissionSettings(userId, {
     ...settings,
+    chat_only: false,
+    research_only: false,
+    study_mode: false,
+    coding_helper: false,
+    memory_access: false,
+    pdf_processing: false,
+    voice_placeholder: false,
     open_apps: false,
     open_websites: false,
     file_read_access: false,
@@ -389,7 +407,7 @@ export async function addLocalActivityLog(
       created_at: now(),
     },
     ...logs,
-  ].slice(0, 100);
+  ].slice(0, 2000);
 
   await writeJson(keyFor(userId, 'activity_logs'), nextLogs);
 }
@@ -403,7 +421,7 @@ export async function getLocalActivityLogs(userId: string) {
       detail: log.detail ?? (log as unknown as { details?: string | null }).details ?? null,
     }))
     .sort((a, b) => b.created_at.localeCompare(a.created_at))
-    .slice(0, 100);
+    .slice(0, 2000);
 }
 
 export async function clearLocalActivityLogs(userId: string) {
@@ -543,19 +561,19 @@ export async function getLocalPdfSessions(userId: string) {
   const sessions = await readJson<PdfNotesSession[]>(keyFor(userId, 'pdf_sessions'), []);
   return sessions
     .filter((session) => session.id && session.file_name && Array.isArray(session.pages))
-    .sort((a, b) => b.last_opened_at.localeCompare(a.last_opened_at))
-    .slice(0, 20);
+    .sort((a, b) => b.last_opened_at.localeCompare(a.last_opened_at));
 }
 
 export async function saveLocalPdfSession(userId: string, session: Omit<PdfNotesSession, 'user_id'>) {
   const sessions = await getLocalPdfSessions(userId);
+  if (sessions.length >= 20 && !sessions.some(item => item.id === session.id)) throw new Error('The PDF library contains 20 documents. Export and remove one before importing another. Existing documents have not been deleted.');
   const timestamp = now();
   const nextSession: PdfNotesSession = {
     ...session,
     user_id: userId,
     last_opened_at: timestamp,
   };
-  const nextSessions = [nextSession, ...sessions.filter((item) => item.id !== session.id)].slice(0, 20);
+  const nextSessions = [nextSession, ...sessions.filter((item) => item.id !== session.id)];
   await writeJson(keyFor(userId, 'pdf_sessions'), nextSessions);
   return nextSession;
 }

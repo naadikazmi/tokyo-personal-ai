@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Pressable, RefreshControl, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PrimaryButton } from '../components/PrimaryButton';
+import { getAuditLogs } from '../lib/api';
 import { confirmAction } from '../lib/dialogs';
 import { clearLocalActivityLogs, getLocalActivityLogs, isDemoUserId } from '../lib/localDemo';
 import { getSupabase, isSupabaseConfigured } from '../lib/supabase';
@@ -21,35 +22,12 @@ export function ActivityLogsScreen({ userId }: Props) {
   const [mode, setMode] = useState<'Supabase' | 'Local'>('Local');
 
   const loadLogs = async () => {
-    if (!isSupabaseConfigured || isDemoUserId(userId)) {
-      setMode('Local');
-      setLogs(await getLocalActivityLogs(userId));
-      return;
-    }
-
-    const supabase = getSupabase();
-    if (!supabase) {
-      setMode('Local');
-      setLogs(await getLocalActivityLogs(userId));
-      return;
-    }
-    const { data, error } = await supabase
-      .from('activity_logs')
-      .select('*')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(50);
-
-    if (error) {
-      console.error('Could not load Supabase activity logs:', error);
-      setMode('Local');
-      setErrorMessage(`Local mode active: ${error.message}`);
-      setLogs(await getLocalActivityLogs(userId));
-      return;
-    }
-    setMode('Supabase');
-    setErrorMessage('');
-    setLogs((data ?? []) as ActivityLog[]);
+    const local = await getLocalActivityLogs(userId);
+    try {
+      const { logs: audit } = await getAuditLogs();
+      setLogs([...local, ...audit.map(item => ({ id: item.id, user_id: userId, action_type: `${item.action_type}_${item.result}`, detail: item.detail, metadata: { result: item.result, permission_used: item.permission_used, source: 'device_audit' }, created_at: item.created_at }))].sort((a, b) => b.created_at.localeCompare(a.created_at)));
+      setMode('Local'); setErrorMessage(''); return;
+    } catch { setLogs(local); setMode('Local'); setErrorMessage('Device audit unavailable. Pair the local API in Settings.'); return; }
   };
 
   useEffect(() => {

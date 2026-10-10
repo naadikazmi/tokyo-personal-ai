@@ -1,9 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
-import { executeBackendAction, getBackendActionStatus } from '../lib/api';
+import { executeBackendAction, getBackendActionStatus, updateSecurity } from '../lib/api';
 import { logActivity } from '../lib/activity';
 import { confirmAction, notifyUser } from '../lib/dialogs';
 import { getLocalUserSettings, saveLocalUserSettings } from '../lib/localDemo';
@@ -32,6 +32,14 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
   const [fileContent, setFileContent] = useState('');
   const [results, setResults] = useState<FileResult[]>([]);
   const [notice, setNotice] = useState('');
+  const running = useRef(false);
+  const runAction = async (operation: () => Promise<void>) => {
+    if (running.current) return;
+    running.current = true;
+    try { await operation(); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'The operation failed.'); }
+    finally { running.current = false; }
+  };
 
   useEffect(() => {
     void load();
@@ -64,6 +72,9 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
       notifyUser('Workspace folder required', 'Set a safe folder before Tokyo can search, open, or create files.');
       return;
     }
+    if (!await confirmAction('Approve workspace?', `Allow approved actions inside ${workspaceFolder.trim()}?`, 'Approve')) return;
+    try {
+    await updateSecurity({ workspace: workspaceFolder.trim() });
     const nextSettings = await saveLocalUserSettings(userId, {
       display_name: settings.display_name,
       assistant_name: settings.assistant_name,
@@ -78,10 +89,11 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
     setSettings(nextSettings);
     await logActivity(userId, 'workspace_folder_saved', workspaceFolder.trim());
     notifyUser('Workspace saved', `Tokyo will only use: ${workspaceFolder.trim()}`);
+    } catch (error) { notifyUser('Workspace failed', error instanceof Error ? error.message : 'Could not approve workspace.'); }
   };
 
   const chooseFolder = async () => {
-    if (!window.tokyoDesktop?.chooseFolder) {
+    if (typeof window === 'undefined' || !window.tokyoDesktop?.chooseFolder) {
       notifyUser('Desktop picker unavailable', 'Folder picker is available in the Electron desktop app. Use manual path input in browser mode.');
       return;
     }
@@ -92,10 +104,11 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
   };
 
   const testAccess = async () => {
-    if (workspaceMissing) {
+    if (fileReadBlocked) {
       notifyUser('Workspace folder required', 'Save or enter a safe folder first.');
       return;
     }
+    if (!await confirmAction('Test workspace access?', `Read access to ${workspaceFolder.trim()}?`, 'Test')) return;
     const result = await executeBackendAction('test_workspace', { safeFolder: workspaceFolder.trim() });
     setNotice(result.message);
     await logActivity(userId, result.ok ? 'workspace_test_completed' : 'workspace_test_failed', result.message);
@@ -106,6 +119,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
       notifyUser('File preview blocked', workspaceMissing ? 'Set a safe workspace folder first.' : 'Enable File workspace read permission first.');
       return;
     }
+    if (!await confirmAction('Read folder contents?', `List files in ${workspaceFolder.trim()}?`, 'Read')) return;
     const result = await executeBackendAction('list_files', { safeFolder: workspaceFolder.trim() });
     setResults(Array.isArray(result.data?.results) ? (result.data.results as FileResult[]) : []);
     setNotice(result.message);
@@ -230,12 +244,12 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
           style={styles.input}
         />
         <View style={styles.actions}>
-          <PrimaryButton tone="neutral" title="Choose folder" onPress={chooseFolder} />
+          <PrimaryButton tone="neutral" title="Choose folder" onPress={() => runAction(chooseFolder)} />
           <PrimaryButton title="Save workspace" onPress={saveWorkspace} />
           <PrimaryButton tone="neutral" title="Use suggested folder" onPress={() => setWorkspaceFolder(defaultWorkspace)} />
-          <PrimaryButton tone="neutral" title="Test access" onPress={testAccess} />
-          <PrimaryButton tone="neutral" title="Preview files" onPress={listFiles} />
-          <PrimaryButton tone="neutral" title="Open workspace" onPress={openWorkspace} />
+          <PrimaryButton tone="neutral" title="Test access" onPress={() => runAction(testAccess)} />
+          <PrimaryButton tone="neutral" title="Preview files" onPress={() => runAction(listFiles)} />
+          <PrimaryButton tone="neutral" title="Open workspace" onPress={() => runAction(openWorkspace)} />
         </View>
         {workspaceMissing ? <Text style={styles.warning}>File actions stay disabled until you save a safe workspace folder.</Text> : null}
       </View>
@@ -249,7 +263,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
           onChangeText={setSearch}
           style={styles.input}
         />
-        <PrimaryButton disabled={fileReadBlocked} title="Search safe folder" onPress={searchFiles} />
+        <PrimaryButton disabled={fileReadBlocked} title="Search safe folder" onPress={() => runAction(searchFiles)} />
       </View>
 
       <View style={styles.card}>
@@ -269,7 +283,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
           onChangeText={setFileContent}
           style={[styles.input, styles.textArea]}
         />
-        <PrimaryButton disabled={fileWriteBlocked} title="Create after approval" onPress={createTextFile} />
+        <PrimaryButton disabled={fileWriteBlocked} title="Create after approval" onPress={() => runAction(createTextFile)} />
       </View>
 
       {notice ? <Text style={styles.notice}>{notice}</Text> : null}
@@ -279,7 +293,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
         <View key={item.path} style={styles.resultCard}>
           <Text style={styles.cardTitle}>{item.name}</Text>
           <Text style={styles.meta}>{item.type} | {item.path}</Text>
-          <PrimaryButton tone="neutral" title="Open after approval" onPress={() => openResult(item)} />
+          <PrimaryButton tone="neutral" title="Open after approval" onPress={() => runAction(() => openResult(item))} />
         </View>
       ))}
     </Screen>

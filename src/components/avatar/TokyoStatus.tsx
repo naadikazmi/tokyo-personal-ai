@@ -7,7 +7,7 @@ const stateCopy: Record<AvatarState, { label: string; detail: string }> = {
   idle: { label: 'Tokyo online', detail: 'Calm, ready, and watching context.' },
   listening: { label: 'Tokyo listening', detail: 'Input detected. Preparing context.' },
   thinking: { label: 'Tokyo is thinking', detail: 'Reasoning through the next reply.' },
-  speaking: { label: 'Tokyo speaking', detail: 'Voice and mouth animation placeholder active.' },
+  speaking: { label: 'Tokyo speaking', detail: 'Voice playback is active.' },
   happy: { label: 'Task completed', detail: 'Tokyo marked the last action complete.' },
   serious: { label: 'Serious mode', detail: 'Emergency safety posture is active.' },
   warning: { label: 'Emergency lock active', detail: 'Sensitive capabilities are paused.' },

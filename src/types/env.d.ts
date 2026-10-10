@@ -8,6 +8,7 @@ declare namespace NodeJS {
 
 interface Window {
   tokyoDesktop?: {
+    getSession: () => Promise<{ token: string } | null>;
     chooseFolder: () => Promise<{ canceled: boolean; path?: string }>;
     choosePdf: () => Promise<{ canceled: boolean; path?: string }>;
   };

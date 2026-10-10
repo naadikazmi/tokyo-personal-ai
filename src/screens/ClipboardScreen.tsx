@@ -4,9 +4,11 @@ import { StyleSheet, Text, TextInput, View } from 'react-native';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
 import { logActivity } from '../lib/activity';
+import { generateText } from '../lib/api';
 import { notifyUser } from '../lib/dialogs';
 import { getEffectivePermissionSettings } from '../lib/permissions';
-import { getLocalChatMessages, saveLocalChatMessages, saveLocalNote } from '../lib/localDemo';
+import { saveLocalNote } from '../lib/localDemo';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { colors, spacing } from '../lib/theme';
 import type { AppTab } from '../types/app';
 
@@ -20,6 +22,7 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
   const [clipboardAllowed, setClipboardAllowed] = useState(false);
   const [text, setText] = useState('');
   const [output, setOutput] = useState('');
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     getEffectivePermissionSettings(userId).then((settings) => setClipboardAllowed(settings.clipboard_helper));
@@ -47,13 +50,15 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
   };
 
   const transform = async (mode: 'summarize' | 'professional' | 'shorter' | 'friendly' | 'grammar' | 'urdu' | 'romanUrdu') => {
+    if (blocked || busy) return;
     if (!text.trim()) {
       notifyUser('Text required', 'Paste or type clipboard text first.');
       return;
     }
-    const value = applyClipboardMode(text, mode);
-    setOutput(value);
-    await logActivity(userId, `clipboard_${mode}`, `${text.trim().length} characters`);
+    setBusy(true);
+    try { const result = await generateText('clipboard', mode, text); setOutput(result.text); await logActivity(userId, `clipboard_${mode}`, `${text.trim().length} characters`); }
+    catch (error) { notifyUser('Text processing failed', error instanceof Error ? error.message : 'Try again.'); }
+    finally { setBusy(false); }
   };
 
   const saveAsNote = async () => {
@@ -79,16 +84,7 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
       notifyUser('Nothing to send', 'Paste clipboard text or generate output first.');
       return;
     }
-    const messages = await getLocalChatMessages(userId);
-    await saveLocalChatMessages(userId, [
-      ...messages,
-      {
-        id: `${Date.now()}-clipboard-chat`,
-        role: 'user',
-        content: `Use this clipboard text:\n\n${value}`,
-        created_at: new Date().toISOString(),
-      },
-    ]);
+    await AsyncStorage.setItem(`tokyo:${userId}:chat-draft`, `Use this clipboard text:\n\n${value}`);
     await logActivity(userId, 'clipboard_sent_to_chat', `${value.length} characters`);
     onNavigate('chat');
   };
@@ -96,6 +92,7 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
   return (
     <Screen>
       <Text style={styles.heading}>Clipboard Helper</Text>
+      {busy ? <Text style={styles.help}>Processing text...</Text> : null}
       <Text style={styles.help}>Tokyo reads clipboard text only when you press Paste. It never polls clipboard automatically.</Text>
       {blocked ? (
         <Text style={styles.warning}>
@@ -135,18 +132,6 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
   );
 }
 
-function applyClipboardMode(text: string, mode: 'summarize' | 'professional' | 'shorter' | 'friendly' | 'grammar' | 'urdu' | 'romanUrdu') {
-  const clean = text.trim().replace(/\s+/g, ' ');
-  if (mode === 'summarize') {
-    return `Summary:\n${clean.split(/[.!?]\s+/).filter(Boolean).slice(0, 3).join('. ') || clean.slice(0, 280)}`;
-  }
-  if (mode === 'professional') return `Professional rewrite:\n${clean.replace(/^./, (char) => char.toUpperCase())}`;
-  if (mode === 'shorter') return `Shorter version:\n${clean.length > 220 ? `${clean.slice(0, 217)}...` : clean}`;
-  if (mode === 'friendly') return `Friendly version:\nHi, ${clean.charAt(0).toLowerCase()}${clean.slice(1)}`;
-  if (mode === 'grammar') return `Grammar-fixed draft:\n${clean.replace(/\bi\b/g, 'I').replace(/\s+([,.!?])/g, '$1')}`;
-  if (mode === 'urdu') return 'Urdu translation helper:\nLocal mode cannot perform full translation reliably yet. Paste this into Chat with OpenAI enabled for high-quality Urdu translation, or ask Tokyo to translate key phrases.';
-  return `Roman Urdu helper:\nLocal mode suggestion: rewrite the message in simple spoken Urdu using English letters. For accurate translation, enable OpenAI and ask Chat to translate:\n\n${clean}`;
-}
 
 const styles = StyleSheet.create({
   heading: {

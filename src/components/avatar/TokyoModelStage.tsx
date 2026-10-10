@@ -13,14 +13,11 @@ type Props = {
 export function TokyoModelStage({ state, animated = true, compact = false }: Props) {
   return (
     <View style={[styles.stage, compact && styles.compactStage]}>
-      <View style={styles.depthPlaneBack} />
-      <View style={styles.depthPlaneMid} />
-      <View style={styles.depthPlaneFront} />
       <TokyoAvatar state={state} animated={animated} compact={compact} />
       {!compact ? (
         <View style={styles.modelMeta}>
           <Text style={styles.metaTitle}>Original Tokyo AI model</Text>
-          <Text style={styles.metaText}>Premium browser-safe avatar fallback</Text>
+          <Text style={styles.metaText}>Original portrait</Text>
         </View>
       ) : null}
     </View>

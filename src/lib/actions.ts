@@ -145,6 +145,10 @@ function buildAction(raw: string, lower: string): PendingAction | null {
 }
 
 export async function executePendingAction(userId: string, action: PendingAction): Promise<ActionResult> {
+  const { getEffectivePermissionSettings } = await import('./permissions');
+  const permissions = await getEffectivePermissionSettings(userId);
+  const denied = permissionRequired(action, permissions);
+  if (denied) throw new Error(denied);
   await logActivity(userId, 'action_approved', action.title, { kind: action.kind });
 
   if (action.kind === 'create_note') {
@@ -185,9 +189,9 @@ export async function executePendingAction(userId: string, action: PendingAction
   if (action.kind === 'search_notes') {
     const query = action.payload.query || '';
     if (action.payload.area === 'memories') {
-      const memories = (await getLocalMemories(userId)).filter((memory) =>
-        `${memory.title} ${memory.content}`.toLowerCase().includes(query.toLowerCase()),
-      );
+      const { loadMemories } = await import('./memory');
+      const { rankMemories } = await import('./retrieval');
+      const memories = rankMemories(await loadMemories(userId), query);
       return {
         ok: true,
         message: memories.length

@@ -131,6 +131,7 @@ try {
     Write-Step "Starting local API..."
     $apiOut = Join-Path $runtimeDir "api.out.log"
     $apiErr = Join-Path $runtimeDir "api.err.log"
+    $env:TOKYO_ALLOWED_ORIGINS = "http://127.0.0.1:$webPort,http://localhost:$webPort"
     $apiEnv = "cd /d `"$ProjectRoot`" && set API_PORT=$apiPort && node server\index.js"
     $apiProcess = Start-Process -FilePath "cmd.exe" -ArgumentList "/c", $apiEnv -PassThru -WindowStyle Hidden -RedirectStandardOutput $apiOut -RedirectStandardError $apiErr
     $processes += $apiProcess

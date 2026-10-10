@@ -10,6 +10,7 @@ let localApiServer = null;
 let localApiStartedByApp = false;
 let mainWindow = null;
 let lastWindowUrl = '';
+let apiSecurity = null;
 let logFilePath = fallbackLogPath();
 
 app.setName('Tokyo Personal AI');
@@ -144,8 +145,10 @@ async function startApi(apiPort) {
 
   process.env.API_PORT = String(apiPort);
   process.env.API_HOST = '127.0.0.1';
+  process.env.TOKYO_DATA_DIR = path.join(app.getPath('userData'), 'data');
   logLine(`Starting local API on port ${apiPort}.`);
   const apiModule = require(serverPath);
+  apiSecurity = apiModule.security;
   if (apiModule && typeof apiModule.startServer === 'function') {
     return apiModule.startServer({ preferredPort: apiPort, host: '127.0.0.1' });
   }
@@ -155,7 +158,7 @@ async function startApi(apiPort) {
 function contentType(filePath) {
   const extension = path.extname(filePath).toLowerCase();
   if (extension === '.html') return 'text/html; charset=utf-8';
-  if (extension === '.js') return 'text/javascript; charset=utf-8';
+  if (extension === '.js' || extension === '.mjs') return 'text/javascript; charset=utf-8';
   if (extension === '.css') return 'text/css; charset=utf-8';
   if (extension === '.json') return 'application/json; charset=utf-8';
   if (extension === '.png') return 'image/png';
@@ -197,6 +200,7 @@ function startStaticServer(webPort) {
 
 function createWindow(url) {
   lastWindowUrl = url;
+  apiSecurity?.addOrigin(new URL(url).origin);
   mainWindow = new BrowserWindow({
     width: 1320,
     height: 860,
@@ -213,6 +217,10 @@ function createWindow(url) {
   });
 
   mainWindow.loadURL(url);
+  mainWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  mainWindow.webContents.on('will-navigate', (event, target) => {
+    if (new URL(target).origin !== new URL(url).origin) event.preventDefault();
+  });
   mainWindow.on('closed', () => {
     mainWindow = null;
   });
@@ -223,7 +231,7 @@ async function boot() {
   let apiBaseUrl = process.env.TOKYO_API_BASE_URL || '';
   if (!apiBaseUrl && process.env.TOKYO_SKIP_API_START !== '1') {
     const apiPort = Number(process.env.TOKYO_API_PORT || process.env.API_PORT || 8083);
-    const existingApi = await findExistingTokyoApi(apiPort);
+    const existingApi = null;
     if (existingApi) {
       apiBaseUrl = existingApi.url;
       logLine(`Reusing existing Tokyo local API at ${apiBaseUrl}.`);
@@ -278,7 +286,12 @@ app.whenReady().then(() => {
 });
 
 function registerDesktopBridge() {
-  ipcMain.handle('tokyo:choose-folder', async () => {
+  const trusted = (event) => {
+    if (!mainWindow || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame || new URL(event.senderFrame.url).origin !== new URL(lastWindowUrl).origin) throw new Error('Untrusted desktop request.');
+  };
+  ipcMain.handle('tokyo:session', event => { trusted(event); return apiSecurity ? { token: apiSecurity.token } : null; });
+  ipcMain.handle('tokyo:choose-folder', async (event) => {
+    trusted(event);
     const result = await dialog.showOpenDialog(mainWindow || undefined, {
       title: 'Choose Tokyo safe workspace folder',
       properties: ['openDirectory', 'createDirectory'],
@@ -286,13 +299,15 @@ function registerDesktopBridge() {
     return result.canceled ? { canceled: true } : { canceled: false, path: result.filePaths[0] };
   });
 
-  ipcMain.handle('tokyo:choose-pdf', async () => {
+  ipcMain.handle('tokyo:choose-pdf', async (event) => {
+    trusted(event);
+    apiSecurity?.checkPermission('pdf_processing');
     const result = await dialog.showOpenDialog(mainWindow || undefined, {
       title: 'Choose PDF for Tokyo Notes Studio',
       properties: ['openFile'],
       filters: [{ name: 'PDF files', extensions: ['pdf'] }],
     });
-    return result.canceled ? { canceled: true } : { canceled: false, path: result.filePaths[0] };
+    return result.canceled ? { canceled: true } : { canceled: false, path: apiSecurity.registerDocument(result.filePaths[0]) };
   });
 }
 

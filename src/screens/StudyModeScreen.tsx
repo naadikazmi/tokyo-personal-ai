@@ -1,9 +1,13 @@
 import { useEffect, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PrimaryButton } from '../components/PrimaryButton';
+import { FlashcardPractice, QuizPractice } from '../components/StudyPractice';
+import type { PdfGeneratedNotes } from '../types/app';
 import { Screen } from '../components/Screen';
 import { logActivity } from '../lib/activity';
+import { generateText, generateStudyDeck } from '../lib/api';
 import { notifyUser } from '../lib/dialogs';
 import { saveLocalNote } from '../lib/localDemo';
 import { getEffectivePermissionSettings } from '../lib/permissions';
@@ -14,6 +18,7 @@ type Props = {
 };
 
 type StudyMode = 'explain' | 'notes' | 'exam' | 'quiz' | 'flashcards' | 'steps';
+type SavedDeck = { subject: string; deck: Pick<PdfGeneratedNotes, 'flashcards' | 'mcqs'>; date: string };
 
 const modes: Array<{ key: StudyMode; label: string }> = [
   { key: 'explain', label: 'Explain' },
@@ -29,14 +34,25 @@ export function StudyModeScreen({ userId }: Props) {
   const [mode, setMode] = useState<StudyMode>('explain');
   const [output, setOutput] = useState('');
   const [studyAllowed, setStudyAllowed] = useState(true);
+  const [generating, setGenerating] = useState(false);
+  const [deck, setDeck] = useState<Pick<PdfGeneratedNotes, 'flashcards' | 'mcqs'> | null>(null);
+  const [deckSubject, setDeckSubject] = useState('');
+  const [savedDecks, setSavedDecks] = useState<SavedDeck[]>([]);
+  const [deckVersion, setDeckVersion] = useState('');
+  const studyContent = output || (deck ? [...deck.flashcards.map(card => `Q: ${card.question}\nA: ${card.answer}`), ...deck.mcqs.map(question => `${question.question}\n${question.options.join('\n')}\nAnswer: ${question.answer}`)].join('\n\n') : '');
 
   useEffect(() => {
+    AsyncStorage.getItem(`tokyo:${userId}:study-decks`).then(raw => {
+      const value = JSON.parse(raw || '[]');
+      if (Array.isArray(value)) setSavedDecks(value.filter(item => item?.subject && Array.isArray(item.deck?.flashcards) && Array.isArray(item.deck?.mcqs)));
+    }).catch(() => notifyUser('Study library unavailable', 'Could not read saved decks.'));
     getEffectivePermissionSettings(userId)
       .then((settings) => setStudyAllowed(settings.study_mode))
-      .catch(() => setStudyAllowed(true));
+      .catch(() => setStudyAllowed(false));
   }, [userId]);
 
-  const generate = async () => {
+  const generate = async (nextMode: StudyMode = mode) => {
+    if (generating) return;
     if (!studyAllowed) {
       notifyUser('Study Mode disabled', 'Enable Study Mode in Permissions to generate study help.');
       return;
@@ -46,9 +62,18 @@ export function StudyModeScreen({ userId }: Props) {
       notifyUser('Topic required', 'Enter the topic you want Tokyo to help with.');
       return;
     }
-    const nextOutput = buildStudyOutput(cleanTopic, mode);
-    setOutput(nextOutput);
-    await logActivity(userId, 'study_mode_generated', cleanTopic, { mode });
+    setGenerating(true);
+    try {
+      if (nextMode === 'quiz' || nextMode === 'flashcards') {
+        const result = await generateStudyDeck(cleanTopic); setDeck(result); setDeckSubject(cleanTopic); setOutput('');
+        const date = new Date().toISOString(); setDeckVersion(date);
+        const next = [{ subject: cleanTopic, deck: result, date }, ...savedDecks.filter(item => item.subject !== cleanTopic)];
+        await AsyncStorage.setItem(`tokyo:${userId}:study-decks`, JSON.stringify(next)); setSavedDecks(next);
+      } else { const result = await generateText('study', nextMode, cleanTopic); setOutput(result.text); setDeck(null); }
+      await logActivity(userId, 'study_mode_generated', cleanTopic, { mode: nextMode });
+    }
+    catch (error) { notifyUser('Study generation failed', error instanceof Error ? error.message : 'Try again.'); }
+    finally { setGenerating(false); }
   };
 
   const saveAsNote = async () => {
@@ -56,13 +81,13 @@ export function StudyModeScreen({ userId }: Props) {
       notifyUser('Study Mode disabled', 'Enable Study Mode in Permissions to save generated study help.');
       return;
     }
-    if (!output.trim()) {
+    if (!studyContent.trim()) {
       notifyUser('Nothing to save', 'Generate study content first.');
       return;
     }
     await saveLocalNote(userId, {
       title: `Study: ${topic.trim() || 'Untitled'}`.slice(0, 90),
-      content: output,
+      content: studyContent,
       source: 'manual',
       category: 'Study',
       pinned: false,
@@ -74,7 +99,7 @@ export function StudyModeScreen({ userId }: Props) {
   return (
     <Screen>
       <Text style={styles.heading}>Study Mode</Text>
-      <Text style={styles.help}>Generate simple explanations, exam answers, quizzes, and flashcards locally.</Text>
+      <Text style={styles.help}>{generating ? 'Generating study material...' : 'Study material from your selected AI provider.'}</Text>
       {!studyAllowed ? <Text style={styles.warning}>Study Mode permission is off. Existing notes stay available; generation is paused.</Text> : null}
 
       <View style={styles.form}>
@@ -97,102 +122,32 @@ export function StudyModeScreen({ userId }: Props) {
           ))}
         </View>
         <View style={styles.actions}>
-          <PrimaryButton disabled={!studyAllowed} title="Generate" onPress={generate} />
-          <PrimaryButton tone="neutral" title="Copy" onPress={() => copyText(output)} />
+          <PrimaryButton disabled={!studyAllowed || generating} title="Generate" onPress={generate} />
+          <PrimaryButton tone="neutral" title="Copy" onPress={() => copyText(studyContent)} />
           <PrimaryButton disabled={!studyAllowed} tone="neutral" title="Save to Notes" onPress={saveAsNote} />
-          <PrimaryButton disabled={!studyAllowed} tone="neutral" title="Create Flashcards" onPress={() => { setMode('flashcards'); if (topic.trim()) setOutput(buildStudyOutput(topic.trim(), 'flashcards')); }} />
-          <PrimaryButton disabled={!studyAllowed} tone="neutral" title="Generate Quiz" onPress={() => { setMode('quiz'); if (topic.trim()) setOutput(buildStudyOutput(topic.trim(), 'quiz')); }} />
-          <PrimaryButton disabled={!studyAllowed} tone="neutral" title="Explain Easier" onPress={() => { setMode('explain'); if (topic.trim()) setOutput(buildStudyOutput(topic.trim(), 'explain')); }} />
+          <PrimaryButton disabled={!studyAllowed || generating} tone="neutral" title="Create Flashcards" onPress={() => { setMode('flashcards'); void generate('flashcards'); }} />
+          <PrimaryButton disabled={!studyAllowed || generating} tone="neutral" title="Generate Quiz" onPress={() => { setMode('quiz'); void generate('quiz'); }} />
+          <PrimaryButton disabled={!studyAllowed || generating} tone="neutral" title="Explain Easier" onPress={() => { setMode('explain'); void generate('explain'); }} />
         </View>
       </View>
 
-      {output ? (
+      {deck ? <View style={{ gap: spacing.lg }}>
+        <Text style={styles.outputTitle}>{deckSubject}</Text>
+        <FlashcardPractice key={`cards-${deckVersion}`} cards={deck.flashcards} />
+        <QuizPractice key={`quiz-${deckVersion}`} userId={userId} subject={deckSubject} questions={deck.mcqs} />
+      </View> : output ? (
         <View style={styles.outputCard}>
           <Text style={styles.outputTitle}>Generated study help</Text>
           <Text style={styles.output}>{output}</Text>
         </View>
       ) : (
-        <Text style={styles.empty}>Choose a mode and generate a local study draft.</Text>
+        <Text style={styles.empty}>No study material yet.</Text>
       )}
+      {savedDecks.length ? <View style={{ gap: spacing.sm, marginTop: spacing.lg }}><Text style={styles.outputTitle}>Saved study decks</Text>{savedDecks.map(item => <PrimaryButton key={item.subject} tone="neutral" title={item.subject} onPress={() => { setDeck(item.deck); setDeckSubject(item.subject); setDeckVersion(item.date); setTopic(item.subject); setOutput(''); }} />)}</View> : null}
     </Screen>
   );
 }
 
-function buildStudyOutput(topic: string, mode: StudyMode) {
-  const programming = /\b(code|program|python|javascript|typescript|c\+\+|cpp|function|class|oop|algorithm)\b/i.test(topic);
-  if (mode === 'explain') {
-    return [
-      `Simple explanation: ${topic}`,
-      `Meaning: ${topic} is a concept to learn through definition, purpose, example, and exam use.`,
-      'Key terms: definition, purpose, components, example, advantage, limitation.',
-      'Real-world example: connect it to one practical case from class, coding, electronics, or daily work.',
-      'Common mistake: memorizing wording without knowing when to apply it.',
-      programming ? 'Code example:\n```cpp\n#include <iostream>\nint main() {\n    std::cout << "Hello, study topic!\\n";\n    return 0;\n}\n```' : '',
-      'Step-by-step: read definition -> make example -> solve one question -> explain aloud -> write exam answer.',
-    ].filter(Boolean).join('\n\n');
-  }
-  if (mode === 'notes') {
-    return [
-      `Short notes on ${topic}:`,
-      '- Definition: write the exact meaning in one or two lines.',
-      '- Purpose: why this topic matters and where it is used.',
-      '- Key points: list 3-5 terms, rules, or steps.',
-      '- Example: solve one small example from class.',
-      '- Exam point: definition + key terms + example + conclusion.',
-      '- Common mistake: confusing the definition with an example.',
-    ].join('\n');
-  }
-  if (mode === 'exam') {
-    return [
-      `Exam-style answer: ${topic}`,
-      `Introduction: ${topic} is important because it explains a core idea used in practical and exam problems.`,
-      'Definition: write the exact meaning first.',
-      'Explanation: break it into components, rules, or steps.',
-      'Example: add one clean example, diagram, or code snippet if relevant.',
-      'Advantages/limitations: mention one benefit and one common issue.',
-      'Conclusion: summarize how it is used and why it matters.',
-    ].join('\n\n');
-  }
-  if (mode === 'quiz') {
-    return [
-      `Quiz for ${topic}:`,
-      '1. Define the topic in your own words.',
-      '2. List three key terms connected to it.',
-      '3. Give one practical example.',
-      '4. What is one common mistake students make?',
-      '5. Write a short exam answer in 6-8 lines.',
-      '6. Give one real-world use.',
-      '7. What keyword would appear in an MCQ about this topic?',
-    ].join('\n');
-  }
-  if (mode === 'flashcards') {
-    return [
-      `Flashcards for ${topic}:`,
-      'Q: What is the basic definition?',
-      'A: Write the one-line definition from your lecture notes.',
-      '',
-      'Q: Why is it useful?',
-      'A: It helps solve, organize, or explain a recurring problem.',
-      '',
-      'Q: What example should I remember?',
-      'A: Use the smallest class/example problem your teacher gave.',
-      '',
-      'Q: What is the exam point?',
-      'A: Definition + key terms + example + conclusion.',
-    ].join('\n');
-  }
-  return [
-    `Step-by-step study path for ${topic}:`,
-    '1. Read the definition once.',
-    '2. Rewrite it in your own words.',
-    '3. Make a tiny example.',
-    '4. Solve one practice question.',
-    '5. Teach the concept out loud in 60 seconds.',
-    '6. Save weak points as planner tasks.',
-    '7. Convert the topic into 5 flashcards.',
-    '8. Attempt one long question and two short questions.',
-  ].join('\n');
-}
 
 async function copyText(text: string) {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText && text.trim()) {

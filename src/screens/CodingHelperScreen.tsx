@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
 import { logActivity } from '../lib/activity';
+import { generateText } from '../lib/api';
 import { notifyUser } from '../lib/dialogs';
 import { saveLocalNote } from '../lib/localDemo';
 import { getEffectivePermissionSettings } from '../lib/permissions';
@@ -31,22 +32,25 @@ export function CodingHelperScreen({ userId }: Props) {
   const [prompt, setPrompt] = useState('');
   const [output, setOutput] = useState('');
   const [codingAllowed, setCodingAllowed] = useState(true);
+  const [generating, setGenerating] = useState(false);
 
   useEffect(() => {
     getEffectivePermissionSettings(userId)
       .then((settings) => setCodingAllowed(settings.coding_helper))
-      .catch(() => setCodingAllowed(true));
+      .catch(() => setCodingAllowed(false));
   }, [userId]);
 
   const generate = async () => {
+    if (generating) return;
     if (!codingAllowed) {
       notifyUser('Coding Helper disabled', 'Enable Coding Helper in Permissions to generate code help.');
       return;
     }
     const cleanPrompt = prompt.trim() || 'simple game';
-    const nextOutput = buildCodingOutput(language, mode, cleanPrompt);
-    setOutput(nextOutput);
-    await logActivity(userId, 'coding_helper_generated', cleanPrompt, { language, mode });
+    setGenerating(true);
+    try { const result = await generateText('coding', `${language}: ${mode}`, cleanPrompt); setOutput(result.text); await logActivity(userId, 'coding_helper_generated', undefined, { language, mode }); }
+    catch (error) { notifyUser('Coding generation failed', error instanceof Error ? error.message : 'Try again.'); }
+    finally { setGenerating(false); }
   };
 
   const saveSnippet = async () => {
@@ -72,7 +76,7 @@ export function CodingHelperScreen({ userId }: Props) {
   return (
     <Screen>
       <Text style={styles.heading}>Coding Helper</Text>
-      <Text style={styles.help}>Generate templates, explain code, triage pasted errors, and sketch small project plans locally.</Text>
+      <Text style={styles.help}>{generating ? 'Analyzing your request...' : 'Code explanations, fixes, and architecture from your selected AI provider.'}</Text>
       {!codingAllowed ? <Text style={styles.warning}>Coding Helper permission is off. Saved code notes stay available; generation is paused.</Text> : null}
 
       <View style={styles.form}>
@@ -125,120 +129,6 @@ export function CodingHelperScreen({ userId }: Props) {
   );
 }
 
-function buildCodingOutput(language: Language, mode: CodingMode, prompt: string) {
-  if (mode === 'explain') {
-    return [
-      `How to explain this ${language} code or idea:`,
-      '1. Identify inputs, outputs, and data types.',
-      '2. Read control flow: sequence, condition, loop, function call.',
-      '3. Explain every variable in plain English.',
-      '4. Identify where state changes.',
-      '5. Mention edge cases and expected output.',
-      `Your prompt: ${prompt}`,
-    ].join('\n');
-  }
-  if (mode === 'debug') {
-    return [
-      `Debug checklist for ${language}:`,
-      '- Copy the exact error line and file name.',
-      '- Check missing semicolons/brackets/imports first.',
-      '- Confirm variable names match exactly.',
-      '- Print or log the value before the failing line.',
-      '- Reduce the problem to the smallest reproducible snippet.',
-      '- Check runtime input format and compiler/interpreter version.',
-      `Pasted context: ${prompt}`,
-    ].join('\n');
-  }
-  if (mode === 'plan') {
-    return [
-      `Small ${language} project plan: ${prompt}`,
-      '1. Define the exact input and output.',
-      '2. Build the smallest working version first.',
-      '3. Add validation and edge cases.',
-      '4. Split helper functions after it works.',
-      '5. Save one example run as a test case.',
-      '6. Add comments only where logic is not obvious.',
-    ].join('\n');
-  }
-  if (mode === 'exam') {
-    return [
-      `Exam-style coding answer for ${language}: ${prompt}`,
-      'Definition: state what the concept/program does.',
-      'Algorithm: list clear numbered steps.',
-      'Code: write the smallest correct implementation.',
-      'Explanation: explain input, processing, output, and edge cases.',
-      'Conclusion: mention time complexity or practical use when relevant.',
-    ].join('\n');
-  }
-  if (language === 'C++') {
-    return [
-      'Simple C++ console game:',
-      '```cpp',
-      '#include <iostream>',
-      '#include <cstdlib>',
-      '#include <ctime>',
-      '',
-      'int main() {',
-      '    std::srand(static_cast<unsigned>(std::time(nullptr)));',
-      '    int secret = 1 + std::rand() % 10;',
-      '    int guess = 0;',
-      '',
-      '    std::cout << "Guess a number from 1 to 10:\\n";',
-      '    while (guess != secret) {',
-      '        std::cin >> guess;',
-      '        if (guess < secret) std::cout << "Too low\\n";',
-      '        else if (guess > secret) std::cout << "Too high\\n";',
-      '        else std::cout << "Correct!\\n";',
-      '    }',
-      '    return 0;',
-      '}',
-      '```',
-      'Compile with `g++ game.cpp -o game`.',
-    ].join('\n');
-  }
-  if (language === 'Python') {
-    return [
-      'Simple Python example:',
-      '```python',
-      'import random',
-      '',
-      'secret = random.randint(1, 10)',
-      'guess = None',
-      '',
-      'while guess != secret:',
-      '    guess = int(input("Guess 1-10: "))',
-      '    if guess < secret:',
-      '        print("Too low")',
-      '    elif guess > secret:',
-      '        print("Too high")',
-      '    else:',
-      '        print("Correct!")',
-      '```',
-    ].join('\n');
-  }
-  if (language === 'TypeScript') {
-    return [
-      'Simple TypeScript helper:',
-      '```ts',
-      'type Task = { title: string; done: boolean };',
-      '',
-      'function pendingTitles(tasks: Task[]) {',
-      '  return tasks.filter((task) => !task.done).map((task) => task.title);',
-      '}',
-      '',
-      'console.log(pendingTitles([{ title: "Study OOP", done: false }]));',
-      '```',
-    ].join('\n');
-  }
-  return [
-    'Simple JavaScript helper:',
-    '```js',
-    'const tasks = ["study OOP", "practice DLD", "revise notes"];',
-    'const plan = tasks.map((task, index) => `${index + 1}. ${task}`);',
-    'console.log(plan.join("\\n"));',
-    '```',
-  ].join('\n');
-}
 
 async function copyText(text: string) {
   if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText && text.trim()) {

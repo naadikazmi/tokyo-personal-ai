@@ -1,7 +1,7 @@
 import 'react-native-url-polyfill/auto';
 
 import { useEffect, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
 import type { Session } from '@supabase/supabase-js';
 
@@ -15,6 +15,8 @@ import { logActivity } from './src/lib/activity';
 import { clearLocalAppSession, demoUser, getLocalAppSession, getLocalEmergencyLock, getLocalUserSettings, saveLocalAppSession } from './src/lib/localDemo';
 import { confirmAction, notifyUser } from './src/lib/dialogs';
 import { applyEmergencyLockPermissions } from './src/lib/permissions';
+import { getSecurityState } from './src/lib/api';
+import { stopVoice } from './src/lib/voice';
 import { colors } from './src/lib/theme';
 import { getSupabase, isSupabaseConfigured } from './src/lib/supabase';
 import { AccessScreen } from './src/screens/AccessScreen';
@@ -54,6 +56,7 @@ export default function App() {
 }
 
 function TokyoApp() {
+  const { width } = useWindowDimensions();
   const [session, setSession] = useState<Session | null>(null);
   const [loadingSession, setLoadingSession] = useState(true);
   const [demoStarted, setDemoStarted] = useState(false);
@@ -127,7 +130,7 @@ function TokyoApp() {
   useEffect(() => {
     if (!session?.user && !demoStarted) return;
     const activeUser = session?.user && !demoStarted ? session.user : demoUser;
-    getLocalEmergencyLock(activeUser.id).then(setEmergencyLocked);
+    getSecurityState().then(state => setEmergencyLocked(state.locked)).catch(() => getLocalEmergencyLock(activeUser.id).then(setEmergencyLocked));
     getLocalUserSettings(activeUser.id).then((settings) => {
       setAssistantName(settings.assistant_name);
       setAvatarVisible(settings.avatar_visible ?? true);
@@ -216,16 +219,20 @@ function TokyoApp() {
         'Unlock',
       );
       if (confirmed) {
-        setEmergencyLocked(false);
-        await applyEmergencyLockPermissions(activeUser.id, false);
-        await logActivity(activeUser.id, 'emergency_lock_disabled');
+        try {
+          await applyEmergencyLockPermissions(activeUser.id, false);
+          setEmergencyLocked(false);
+          await logActivity(activeUser.id, 'emergency_lock_disabled');
+        } catch (error) { notifyUser('Unlock failed', error instanceof Error ? error.message : 'Local API unavailable.'); }
       }
       return;
     }
 
     const nextValue = !emergencyLocked;
+    stopVoice();
     setEmergencyLocked(nextValue);
-    await applyEmergencyLockPermissions(activeUser.id, nextValue);
+    try { await applyEmergencyLockPermissions(activeUser.id, nextValue); }
+    catch { notifyUser('Local lock active', 'Requests on this screen were cancelled, but the backend could not confirm its lock. Stop the local API to ensure all device access is disabled.'); }
     await logActivity(activeUser.id, nextValue ? 'emergency_lock_enabled' : 'emergency_lock_disabled');
   };
 
@@ -277,12 +284,14 @@ function TokyoApp() {
         return (
           <SettingsScreen
             emergencyLocked={emergencyLocked}
+            onNavigate={setActiveTab}
             onSettingsSaved={(settings) => {
               setAssistantName(settings.assistant_name);
               setAvatarVisible(settings.avatar_visible ?? true);
               setAvatarAnimation(settings.avatar_animation ?? true);
             }}
             onSignOut={signOut}
+            onToggleEmergencyLock={toggleEmergencyLock}
             userEmail={activeUser.email ?? 'Signed in'}
             userId={activeUser.id}
           />
@@ -302,7 +311,7 @@ function TokyoApp() {
   return (
     <View style={styles.container}>
       <StatusBar style="light" />
-      <View style={styles.shell}>
+      <View style={[styles.shell, width < 760 && { flexDirection: 'column' }]}>
         <TabBar activeTab={activeTab} onChange={setActiveTab} />
         <View style={styles.main}>
           <TopBar
@@ -346,5 +355,6 @@ const styles = StyleSheet.create({
   },
   main: {
     flex: 1,
+    minWidth: 0,
   },
 });

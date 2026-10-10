@@ -114,10 +114,6 @@ async function main() {
   const apiBaseUrl = `http://127.0.0.1:${apiPort}`;
   const appUrl = `http://127.0.0.1:${webPort}`;
 
-  console.log('Starting local API...');
-  spawnChild(process.execPath, [path.join(root, 'server', 'index.js')], { API_PORT: String(apiPort) });
-  await waitForUrl(`${apiBaseUrl}/api/settings/status`, 'Local API', 45000);
-
   console.log('Starting Expo web...');
   spawnChild(isWindows ? 'npx.cmd' : 'npx', ['expo', 'start', '--web', '--port', String(webPort)], {
     EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
@@ -128,8 +124,9 @@ async function main() {
   spawnChild(isWindows ? 'npx.cmd' : 'npx', ['electron', path.join(root, 'desktop', 'main.js')], {
     TOKYO_DESKTOP_DEV: '1',
     TOKYO_APP_URL: `${appUrl}/`,
-    TOKYO_API_BASE_URL: apiBaseUrl,
-    TOKYO_SKIP_API_START: '1',
+    TOKYO_API_BASE_URL: '',
+    TOKYO_API_PORT: String(apiPort),
+    TOKYO_SKIP_API_START: '0',
   });
 }
 

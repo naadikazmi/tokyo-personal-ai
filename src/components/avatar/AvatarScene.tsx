@@ -10,18 +10,14 @@ type Props = {
   onOpenChat?: () => void;
 };
 
-const signals = ['Neural link stable', 'Voice layer staged', 'Memory-aware', 'Local safe mode'];
+const signals: string[] = [];
 
 export function AvatarScene({ state, animationEnabled = true, onOpenChat }: Props) {
   return (
     <View style={styles.scene}>
       <View style={styles.copy}>
-        <Text style={styles.kicker}>Tokyo live interface</Text>
-        <Text style={styles.title}>A living AI presence for your browser workspace</Text>
-        <Text style={styles.body}>
-          Tokyo reacts to typing, replies, emergency lock, task completion, and errors with visible expression changes,
-          voice-level motion, and a holographic avatar stage.
-        </Text>
+        <Text style={styles.kicker}>Personal workspace</Text>
+        <Text style={styles.title}>Tokyo</Text>
         <View style={styles.signalGrid}>
           {signals.map((signal) => (
             <View key={signal} style={styles.signal}>

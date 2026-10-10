@@ -1,4 +1,4 @@
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View, useWindowDimensions } from 'react-native';
 
 import { colors, spacing } from '../lib/theme';
 import type { AppTab } from '../types/app';
@@ -27,11 +27,11 @@ type Props = {
 };
 
 export function TabBar({ activeTab, onChange }: Props) {
+  const mobile = useWindowDimensions().width < 760;
   return (
-    <View style={styles.sidebar}>
-      <Text style={styles.brand}>Tokyo</Text>
-      <Text style={styles.caption}>Personal AI console</Text>
-      <ScrollView showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
+    <View style={[styles.sidebar, mobile && { width: '100%', height: 60, padding: 8 }]}>
+      {!mobile && <><Text style={styles.brand}>Tokyo</Text><Text style={styles.caption}>Personal AI console</Text></>}
+      <ScrollView horizontal={mobile} showsVerticalScrollIndicator={false} contentContainerStyle={styles.content}>
         {tabs.map((tab) => {
           const active = tab.key === activeTab;
           return (

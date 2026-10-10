@@ -1,0 +1,31 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+test('HTTP routes enforce authentication, origin and lock boundaries', async t => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tokyo-api-test-'));
+  process.env.TOKYO_DATA_DIR = directory;
+  const { startServer, security } = require('../server');
+  const { server, port } = await startServer({ preferredPort: 23140 });
+  t.after(async () => { server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); fs.rmSync(directory, { recursive: true, force: true }); });
+  const base = `http://127.0.0.1:${port}`;
+  assert.equal((await fetch(`${base}/api/security`)).status, 401);
+  assert.equal((await fetch(`${base}/api/settings/status`, { headers: { Origin: 'https://untrusted.example' } })).status, 403);
+  const headers = { Authorization: `Bearer ${security.token}`, 'Content-Type': 'application/json' };
+  assert.equal((await fetch(`${base}/api/security`, { headers })).status, 200);
+  assert.equal((await fetch(`${base}/api/actions/execute`, { method: 'POST', headers, body: JSON.stringify({ type: 'list_files', payload: {} }) })).status, 403);
+  assert.equal((await fetch(`${base}/api/memories`, { headers })).status, 404);
+  const filePath = path.join(directory, 'fixture.pdf'); fs.writeFileSync(filePath, require('./pdf-fixture')());
+  security.update({ permissions: { pdf_processing: true } });
+  security.registerDocument(filePath);
+  const approval = security.approve('extract_pdf', { filePath });
+  const extracted = await fetch(`${base}/api/pdf/extract-file`, { method: 'POST', headers, body: JSON.stringify({ filePath, ...approval }) });
+  const document = await extracted.json();
+  assert.equal(extracted.status, 200, JSON.stringify(document));
+  assert.equal(document.page_count, 2);
+  assert.match(document.pages[1].text, /second page/);
+  await fetch(`${base}/api/security`, { method: 'POST', headers, body: JSON.stringify({ locked: true }) });
+  assert.equal((await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ messages: [{ role: 'user', content: 'Never reaches a provider.' }] }) })).status, 423);
+});

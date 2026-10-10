@@ -3,7 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Screen } from '../components/Screen';
 import { logActivity } from '../lib/activity';
-import { notifyUser } from '../lib/dialogs';
+import { confirmAction, notifyUser } from '../lib/dialogs';
 import { defaultPermissionSettings, permissionDefinitions } from '../lib/localDemo';
 import { getEffectivePermissionSettings, riskyPermissionKeys, updateEffectivePermissionSetting } from '../lib/permissions';
 import { colors, spacing } from '../lib/theme';
@@ -33,12 +33,7 @@ export function AccessScreen({ emergencyLocked, userId }: Props) {
 
     const definition = permissionDefinitions.find((item) => item.key === key);
     const nextValue = !settings[key];
-    if (nextValue && (definition?.risk_level === 'high' || definition?.risk_level === 'critical')) {
-      notifyUser(
-        'Explicit approval required',
-        `${definition.label} is high risk. Tokyo still requires a visible approval card before any matching action runs.`,
-      );
-    }
+    if (nextValue && riskyPermissionKeys.includes(key) && !await confirmAction(`Enable ${definition?.label || key}?`, `${definition?.description || ''} You can revoke access at any time. Device actions still require separate approval.`, 'Enable')) return;
 
     setSettings({ ...settings, [key]: nextValue });
 

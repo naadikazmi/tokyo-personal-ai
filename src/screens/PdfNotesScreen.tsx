@@ -1,9 +1,11 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PrimaryButton } from '../components/PrimaryButton';
+import { FlashcardPractice, QuizPractice } from '../components/StudyPractice';
 import { Screen } from '../components/Screen';
-import { extractLocalPdfFile, generatePdfNotesApi } from '../lib/api';
+import { askPdfApi, extractLocalPdfFile, generatePdfNotesApi, getAIConfig, cancelAIRequests } from '../lib/api';
+import { downloadText } from '../lib/export';
 import { logActivity } from '../lib/activity';
 import { confirmAction, notifyUser } from '../lib/dialogs';
 import { deleteLocalPdfSession, getLocalPdfSessions, saveLocalNote, saveLocalPdfSession } from '../lib/localDemo';
@@ -11,7 +13,6 @@ import {
   answerPdfQuestionLocal,
   exportPdfNotesMarkdown,
   extractPdfFromFile,
-  generatePdfNotesLocal,
 } from '../lib/pdfNotes';
 import { getEffectivePermissionSettings } from '../lib/permissions';
 import { colors, spacing } from '../lib/theme';
@@ -26,6 +27,9 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
   const [sessions, setSessions] = useState<PdfNotesSession[]>([]);
   const [active, setActive] = useState<PdfNotesSession | null>(null);
   const [loading, setLoading] = useState(false);
+  const extraction = useRef<AbortController | null>(null);
+  useEffect(() => () => extraction.current?.abort(), []);
+  useEffect(() => { if (emergencyLocked) extraction.current?.abort(); }, [emergencyLocked]);
   const [pdfAllowed, setPdfAllowed] = useState(true);
   const [notice, setNotice] = useState('');
   const [search, setSearch] = useState('');
@@ -53,7 +57,7 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
   };
 
   const importBrowserPdf = async () => {
-    if (!pdfAllowed) {
+    if (emergencyLocked || !(await getEffectivePermissionSettings(userId)).pdf_processing) {
       notifyUser('PDF processing disabled', 'Enable PDF processing in Permissions.');
       return;
     }
@@ -73,14 +77,16 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
   };
 
   const importPdfFile = async (file: File) => {
+    if (emergencyLocked || !(await getEffectivePermissionSettings(userId)).pdf_processing) { setNotice('PDF access is disabled.'); return; }
     if (!file.name.toLowerCase().endsWith('.pdf')) {
       notifyUser('PDF required', 'Choose a .pdf file.');
       return;
     }
     setLoading(true);
     setNotice('Extracting PDF text locally...');
+    extraction.current = new AbortController();
     try {
-      const extracted = await extractPdfFromFile(file);
+      const extracted = await extractPdfFromFile(file, extraction.current.signal);
       const session = await saveLocalPdfSession(userId, {
         id: `${Date.now()}-pdf`,
         ...extracted,
@@ -99,7 +105,7 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
   };
 
   const chooseDesktopPdf = async () => {
-    if (!window.tokyoDesktop?.choosePdf) {
+    if (typeof window === 'undefined' || !window.tokyoDesktop?.choosePdf) {
       notifyUser('Desktop picker unavailable', 'Use Upload PDF in browser mode, or open the Electron desktop app.');
       return;
     }
@@ -135,42 +141,36 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
       notifyUser('PDF required', 'Upload or choose a PDF first.');
       return;
     }
-    if (!pdfAllowed) {
+    if (!pdfAllowed || emergencyLocked) {
       notifyUser('PDF processing disabled', 'Enable PDF processing in Permissions.');
       return;
     }
+    const config = await getAIConfig();
+    if (config.provider !== 'ollama' && !await confirmAction('Send PDF text to AI?', `Send extracted text from ${active.file_name} to ${config.provider} to generate notes?`, 'Send')) return;
     setLoading(true);
-    setNotice(emergencyLocked ? 'Emergency Lock is active. Generating PDF notes locally only.' : 'Generating PDF notes...');
-    let notes = generatePdfNotesLocal(active.pages);
-    let mode: 'openai' | 'local' = 'local';
+    setNotice('Generating notes across every page. Large documents can take several minutes.');
     try {
-      if (!emergencyLocked) {
-        const response = await generatePdfNotesApi(active.file_name, active.pages);
-        notes = response.notes;
-        mode = response.mode;
-      }
+      const { notes, mode } = await generatePdfNotesApi(active.file_name, active.pages, true);
       const next = await saveLocalPdfSession(userId, { ...active, notes, last_opened_at: new Date().toISOString() });
       setActive(next);
       await load();
       await logActivity(userId, 'pdf_notes_generated', active.file_name, { pages: active.page_count, mode });
-      setNotice(mode === 'openai' ? 'PDF notes generated with configured OpenAI backend.' : 'PDF notes, flashcards, quiz, glossary, and exam questions generated locally.');
-    } catch {
-      notes = generatePdfNotesLocal(active.pages);
-      const next = await saveLocalPdfSession(userId, { ...active, notes, last_opened_at: new Date().toISOString() });
-      setActive(next);
-      await load();
-      await logActivity(userId, 'pdf_notes_generated', active.file_name, { pages: active.page_count, mode: 'local-fallback' });
-      setNotice('PDF notes generated locally because the AI backend was unavailable.');
+      setNotice(`Notes generated with ${mode}. All ${active.page_count} extracted pages processed.`);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'PDF generation failed. Your document is retained.');
     } finally {
       setLoading(false);
     }
   };
 
   const askQuestion = async () => {
-    if (!active || !question.trim()) return;
-    const localAnswer = answerPdfQuestionLocal(active.pages, question.trim());
-    setAnswer(localAnswer);
-    await logActivity(userId, 'pdf_qa_asked', question.trim(), { file: active.file_name });
+    if (!active || !question.trim() || !pdfAllowed || emergencyLocked) return;
+    const config = await getAIConfig();
+    if (config.provider !== 'ollama' && !await confirmAction('Send document passages?', `Send relevant passages from ${active.file_name} and your question to ${config.provider}?`, 'Send')) return;
+    setLoading(true);
+    try { const result = await askPdfApi(active.pages, question.trim(), true); setAnswer(result.answer); await logActivity(userId, 'pdf_qa_asked', undefined, { file: active.file_name }); }
+    catch (error) { setNotice(error instanceof Error ? error.message : 'Question failed.'); }
+    finally { setLoading(false); }
   };
 
   const saveToNotes = async () => {
@@ -192,11 +192,9 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
   const exportNotes = async () => {
     if (!active) return;
     const markdown = exportPdfNotesMarkdown(active);
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(markdown);
-    }
+    downloadText(`${active.file_name.replace(/\.pdf$/i, '')}-notes.md`, markdown);
     await logActivity(userId, 'pdf_notes_exported', active.file_name);
-    notifyUser('Exported', 'Markdown notes copied to clipboard.');
+    notifyUser('Exported', 'Markdown notes downloaded.');
   };
 
   const clearSession = async () => {
@@ -223,7 +221,7 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
     <Screen>
       <Text style={styles.heading}>PDF Notes Studio</Text>
       <Text style={styles.help}>
-        PDFs are processed locally unless you connect AI/cloud features. If OpenAI is configured, extracted text may be sent to your configured local AI backend for better notes. Text PDFs work now; scanned/image PDFs need future OCR.
+        Text extraction is local. Cloud note generation requires your approval to send document text to the selected provider. Scanned PDFs require OCR, which is not available yet.
       </Text>
       {emergencyLocked ? <Text style={styles.warning}>Emergency Lock is active. Existing notes are readable; cloud/AI PDF processing is paused.</Text> : null}
       {!pdfAllowed ? <Text style={styles.warning}>PDF processing permission is off.</Text> : null}
@@ -232,7 +230,8 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
       <View style={styles.actions}>
         <PrimaryButton disabled={loading || !pdfAllowed} title="Upload PDF" onPress={importBrowserPdf} />
         <PrimaryButton disabled={loading || !pdfAllowed} tone="neutral" title="Choose PDF" onPress={chooseDesktopPdf} />
-        <PrimaryButton disabled={loading || !active || !pdfAllowed} title="Generate notes" onPress={generateNotes} />
+        <PrimaryButton disabled={loading || !active || !pdfAllowed || emergencyLocked} title="Generate notes" onPress={generateNotes} />
+        {loading ? <PrimaryButton title="Stop processing" tone="danger" onPress={() => { extraction.current?.abort(); cancelAIRequests(); }} /> : null}
         <PrimaryButton disabled={!active?.notes} tone="neutral" title="Save to Notes" onPress={saveToNotes} />
         <PrimaryButton disabled={!active} tone="neutral" title="Export notes" onPress={exportNotes} />
         <PrimaryButton disabled={!active} tone="danger" title="Clear PDF session" onPress={clearSession} />
@@ -256,7 +255,8 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
             onChangeText={setQuestion}
             style={styles.input}
           />
-          <PrimaryButton title="Ask PDF question" onPress={askQuestion} />
+          <PrimaryButton disabled={loading || emergencyLocked || !pdfAllowed} title="Ask PDF question" onPress={askQuestion} />
+          <PrimaryButton tone="neutral" disabled={!question.trim()} title="Find local excerpts" onPress={() => setAnswer(answerPdfQuestionLocal(active.pages, question))} />
           {answer ? <Text style={styles.text}>{answer}</Text> : null}
         </View>
       ) : null}
@@ -285,10 +285,10 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
             ))}
           </Section>
           <Section title="Flashcards" id="flashcards" expanded={expanded} setExpanded={setExpanded}>
-            {notes.flashcards.map((card) => <Text key={card.id} style={styles.flashcard}>Q: {card.question}\nA: {card.answer}</Text>)}
+            <FlashcardPractice key={`${active.id}-${active.last_opened_at}`} cards={notes.flashcards} />
           </Section>
           <Section title="Quiz mode" id="quiz" expanded={expanded} setExpanded={setExpanded}>
-            {notes.mcqs.map((mcq) => <Text key={mcq.id} style={styles.bullet}>{mcq.question}\nOptions: {mcq.options.join(', ')}\nAnswer: {mcq.answer}</Text>)}
+            <QuizPractice key={`${active.id}-${active.last_opened_at}`} userId={userId} subject={active.file_name} questions={notes.mcqs} />
           </Section>
           <Section title="Revision checklist and questions" id="revision" expanded={expanded} setExpanded={setExpanded}>
             {notes.revision_checklist.map((item) => <Text key={item} style={styles.bullet}>- {item}</Text>)}

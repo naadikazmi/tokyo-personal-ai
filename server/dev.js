@@ -172,7 +172,7 @@ async function main() {
     console.log(`Reusing existing Tokyo local API at ${apiBaseUrl}.`);
   } else {
     console.log('Starting local API...');
-    start(process.execPath, [path.join(root, 'server', 'index.js')], { API_PORT: String(apiPort) });
+    start(process.execPath, [path.join(root, 'server', 'index.js')], { API_PORT: String(apiPort), TOKYO_ALLOWED_ORIGINS: `${appUrl},http://localhost:${webPort}` });
     await waitForUrl(`${apiBaseUrl}/api/settings/status`, 'Local API', 45000);
   }
 

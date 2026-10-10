@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { downloadText } from '../lib/export';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
@@ -24,6 +26,11 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
   const [history, setHistory] = useState<ResearchReport[]>([]);
   const [loading, setLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
+  const [deep, setDeep] = useState(false);
+  const [sourcesOnly, setSourcesOnly] = useState(false);
+  const [followUp, setFollowUp] = useState(false);
+  const [notes, setNotes] = useState('');
+  useEffect(() => { setNotes(''); if (activeReport) AsyncStorage.getItem(`tokyo:${userId}:research-notes:${activeReport.id}`).then(value => setNotes(value || '')); }, [activeReport?.id, userId]);
 
   useEffect(() => {
     load();
@@ -38,6 +45,7 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
   };
 
   const runResearch = async () => {
+    if (loading) return;
     if (!topic.trim()) {
       notifyUser('Topic required', 'Enter a topic for Tokyo to research.');
       return;
@@ -51,7 +59,7 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
     setLoading(true);
     setErrorMessage('');
     try {
-      const { report } = await runResearchApi(userId, topic.trim());
+      const { report } = await runResearchApi(userId, topic.trim(), deep, followUp ? activeReport?.result.short_summary || '' : '', sourcesOnly);
       await saveLocalResearchReport(userId, report);
       setActiveReport(report);
       setTopic('');
@@ -79,8 +87,7 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
     <Screen>
       <Text style={styles.heading}>Research Mode</Text>
       <Text style={styles.help}>
-        Research works in offline outline mode without keys. Add OpenAI plus a search provider later for live,
-        source-grounded synthesis. Offline mode never invents live source links.
+        Live search evidence with numbered citations. Source excerpts may be incomplete; verify important claims against the originals.
       </Text>
       {errorMessage ? (
         <View style={styles.warning}>
@@ -96,6 +103,9 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
       ) : null}
 
       <View style={styles.form}>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: sourcesOnly }} onPress={() => setSourcesOnly(!sourcesOnly)}><Text style={styles.text}>{sourcesOnly ? '[x]' : '[ ]'} Sources only (no AI synthesis)</Text></Pressable>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: deep }} onPress={() => setDeep(!deep)}><Text style={styles.text}>{deep ? '[x]' : '[ ]'} Deep research (multiple searches)</Text></Pressable>
+        <Pressable accessibilityRole="checkbox" accessibilityState={{ checked: followUp }} onPress={() => setFollowUp(!followUp)}><Text style={styles.text}>{followUp ? '[x]' : '[ ]'} Follow up on current report</Text></Pressable>
         <TextInput
           placeholder="Research topic"
           placeholderTextColor={colors.muted}
@@ -108,13 +118,18 @@ export function ResearchScreen({ emergencyLocked, userId }: Props) {
       </View>
 
       {activeReport ? <ResearchCard report={activeReport} /> : <Text style={styles.empty}>No research history yet.</Text>}
+      {activeReport ? <View style={styles.form}>
+        <TextInput multiline accessibilityLabel="Research notes" placeholder="Your research notes" placeholderTextColor={colors.muted} value={notes} onChangeText={setNotes} style={styles.input} />
+        <PrimaryButton title="Save notes" tone="neutral" onPress={async () => { await AsyncStorage.setItem(`tokyo:${userId}:research-notes:${activeReport.id}`, notes); notifyUser('Saved', 'Research notes saved locally.'); }} />
+        <PrimaryButton title="Export report" tone="neutral" onPress={() => downloadText('tokyo-research.md', [`# ${activeReport.query}`, activeReport.result.short_summary, ...activeReport.result.key_points.map(point => `- ${point}`), '## Recommendation', activeReport.result.recommendation, '## Sources', ...activeReport.sources.map((source, index) => `[${index + 1}] ${source.title}: ${source.url}`), '## Notes', notes].join('\n\n'))} />
+      </View> : null}
 
       <Text style={styles.sectionTitle}>History</Text>
       {history.map((report) => (
-        <View key={report.id} style={styles.historyCard}>
+        <Pressable key={report.id} onPress={() => setActiveReport(report)} style={styles.historyCard}>
           <Text style={styles.historyTitle}>{report.query}</Text>
           <Text style={styles.historyDate}>{new Date(report.created_at).toLocaleString()}</Text>
-        </View>
+        </Pressable>
       ))}
     </Screen>
   );
@@ -135,10 +150,8 @@ function ResearchCard({ report }: { report: ResearchReport }) {
       <Text style={styles.text}>{report.confidence}</Text>
       <Text style={styles.label}>Source links</Text>
       {report.sources.length === 0 ? <Text style={styles.text}>No live sources in offline mode.</Text> : null}
-      {report.sources.map((source) => (
-        <Text key={source.url} style={styles.text}>
-          - {source.title}: {source.url}
-        </Text>
+      {report.sources.map((source, index) => (
+        <Pressable key={source.url} onPress={async () => { if (/^https?:\/\//i.test(source.url) && await confirmAction('Open source?', source.url, 'Open')) await Linking.openURL(source.url); }}><Text style={styles.text}>[{index + 1}] {source.title}: {source.url}</Text></Pressable>
       ))}
     </View>
   );

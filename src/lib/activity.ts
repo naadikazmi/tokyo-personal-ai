@@ -8,14 +8,13 @@ export async function logActivity(
   detail?: string,
   metadata?: Record<string, unknown>,
 ) {
+  await addLocalActivityLog(userId, actionType, detail, metadata);
   if (!isSupabaseConfigured || isDemoUserId(userId)) {
-    await addLocalActivityLog(userId, actionType, detail, metadata);
     return;
   }
 
   const supabase = getSupabase();
   if (!supabase) {
-    await addLocalActivityLog(userId, actionType, detail, metadata);
     return;
   }
   const { error } = await supabase.from('activity_logs').insert({
@@ -27,6 +26,5 @@ export async function logActivity(
 
   if (error) {
     console.error('Unable to write Supabase activity log. Falling back to local log.', error);
-    await addLocalActivityLog(userId, actionType, detail, { ...metadata, supabase_error: error.message });
   }
 }

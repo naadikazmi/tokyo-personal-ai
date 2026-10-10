@@ -160,14 +160,14 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
       : openTasks.length === 0 && tasks.length > 0
         ? 'happy'
         : 'idle';
-  const supabaseConnected = Boolean(health?.supabase.connected);
+  const supabaseConnected = Boolean(health?.supabase.connected) && !isDemoUserId(userId);
   const appMode = supabaseConnected && !isDemoUserId(userId)
     ? 'Cloud Sync Mode Active'
     : isSupabaseConfigured && !isDemoUserId(userId)
       ? 'Hybrid Mode Active'
       : 'Local Desktop Mode Active';
-  const aiStatus = health?.ai.connected ? 'OpenAI active' : 'Local fallback active';
-  const researchStatus = health?.research.connected ? 'Live research ready' : 'Demo research mode';
+  const aiStatus = health?.ai.connected ? 'Provider configured' : 'AI setup required';
+  const researchStatus = health?.research.connected ? 'Search configured' : 'Search setup required';
 
   return (
     <Screen>
@@ -186,14 +186,14 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
         <DashboardCard
           title="App mode"
           value={appMode}
-          detail={supabaseConnected ? 'Cloud sync is connected.' : 'Local mode active — cloud sync disabled.'}
+          detail={supabaseConnected ? 'Signed in; synchronization requires configured tables.' : 'Local storage active.'}
           accent={supabaseConnected ? 'green' : 'yellow'}
           onPress={() => onNavigate('settings')}
         />
         <DashboardCard
           title="AI mode"
           value={aiStatus}
-          detail={health?.ai.connected ? health.ai.message : 'OpenAI not connected — local fallback active.'}
+          detail={health?.ai.message || 'Configure an AI provider in Settings.'}
           accent={health?.ai.connected ? 'green' : 'cyan'}
           onPress={() => onNavigate('chat')}
         />
@@ -207,7 +207,7 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
         <DashboardCard
           title="Memory status"
           value={`${counts.memories} memories`}
-          detail={supabaseConnected ? 'Cloud memory sync active.' : 'Memories stored locally.'}
+          detail="Memories stored locally. Cloud synchronization is explicit."
           accent="pink"
           onPress={() => onNavigate('memories')}
         />
@@ -249,7 +249,7 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
         <DashboardCard
           title="Research shortcut"
           value={researchStatus}
-          detail={`${counts.research} saved drafts. ${health?.research.connected ? 'Live source provider connected.' : 'Demo mode creates offline outlines.'}`}
+          detail={`${counts.research} saved reports. ${health?.research.message || 'Search provider not connected.'}`}
           accent="pink"
           onPress={() => onNavigate('research')}
         />
@@ -263,7 +263,7 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
         <DashboardCard
           title="Chat shortcut"
           value="Open Tokyo chat"
-          detail="Works with OpenAI when configured, otherwise uses local fallback and action cards."
+          detail="Streaming responses from your selected provider. No simulated answers."
           accent="cyan"
           onPress={() => onNavigate('chat')}
         />
@@ -276,7 +276,7 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
         />
         <DashboardCard
           title="Coding helper"
-          value="Code templates"
+          value="Coding assistant"
           detail="Generate examples, debug checklists, and small project plans."
           accent="yellow"
           onPress={() => onNavigate('coding')}
@@ -298,7 +298,7 @@ export function HomeScreen({ avatarAnimation, avatarVisible, emergencyLocked, li
         <DashboardCard
           title="AI model settings"
           value="Avatar stage"
-          detail="Preview expressions and prepare a future GLB, GLTF, or VRM model."
+          detail="Original realistic portrait and activity states."
           accent="pink"
           onPress={() => onNavigate('avatar')}
         />

@@ -48,3 +48,14 @@ api-server.err.log
 # generated native folders
 /ios
 /android
+node_modules/
+.env
+.env.local
+dist/
+build/
+release/
+.expo/
+coverage/
+*.log
+AI.env
+public/pdf.worker.mjs

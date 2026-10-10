@@ -30,9 +30,9 @@ export function TopBar({
     <View style={styles.header}>
       <View style={styles.brandLine}>
         {avatarVisible ? <TokyoAvatar compact state={avatarState} animated={avatarAnimation} /> : null}
-        <View>
+        <View style={{ flexShrink: 1 }}>
           <Text style={styles.title}>Tokyo Personal AI</Text>
-          <Text style={styles.subtitle}>{assistantName} is your cinematic browser-first AI command center</Text>
+          <Text style={styles.subtitle}>{assistantName} personal workspace</Text>
         </View>
       </View>
       <View style={styles.actions}>
@@ -72,6 +72,8 @@ const styles = StyleSheet.create({
     marginTop: 2,
   },
   actions: {
+    maxWidth: '100%',
+    flexShrink: 1,
     flexDirection: 'row',
     alignItems: 'center',
     flexWrap: 'wrap',
