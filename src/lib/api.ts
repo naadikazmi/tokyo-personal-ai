@@ -53,7 +53,7 @@ export type SecurityState = { locked: boolean; permissions: PermissionSettings; 
 export const getSecurityState = () => request<SecurityState>('/api/security');
 export const updateSecurity = (patch: Partial<SecurityState>) => post<SecurityState>('/api/security', patch);
 export const getAuditLogs = () => request<{ logs: Array<{ id: string; created_at: string; action_type: string; result: string; permission_used: string | null; detail: string }> }>('/api/audit');
-type ChatParams = { userId: string; messages: ChatMessage[]; memories: Memory[]; assistantName: string; personality: string };
+type ChatParams = { userId: string; messages: ChatMessage[]; memories: Memory[]; assistantName: string; personality: string; agentMode?: 'normal' | 'coding' };
 export async function sendChatToApi(params: ChatParams) { return post<{ reply: string; mode: 'ai' }>('/api/chat', { ...params, ...await getAIConfig() }); }
 export async function streamChat(params: ChatParams, onDelta: (text: string) => void, signal?: AbortSignal) {
   const controller = new AbortController();

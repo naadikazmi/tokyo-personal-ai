@@ -5,10 +5,13 @@
   "author": "Tokyo Personal AI",
   "main": "index.ts",
   "dependencies": {
+    "@expo/vector-icons": "^15.0.2",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@supabase/supabase-js": "^2.108.1",
     "expo": "~56.0.12",
     "expo-status-bar": "~56.0.0",
+    "highlight.js": "^11.12.0",
+    "markdown-it": "^15.0.2",
     "pdfjs-dist": "^6.0.227",
     "react": "19.2.3",
     "react-dom": "19.2.3",
@@ -17,6 +20,7 @@
     "react-native-web": "^0.21.0"
   },
   "devDependencies": {
+    "@types/markdown-it": "^14.2.0",
     "@types/react": "~19.2.2",
     "electron": "^42.4.1",
     "electron-builder": "^26.15.3",

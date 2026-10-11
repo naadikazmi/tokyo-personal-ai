@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { captureClipboard, getClipboardHistory, clearClipboardHistory, type ClipboardEntry } from '../lib/clipboardHistory';
+import { confirmAction } from '../lib/dialogs';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
@@ -23,9 +25,10 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
   const [text, setText] = useState('');
   const [output, setOutput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [history, setHistory] = useState<ClipboardEntry[]>([]);
 
   useEffect(() => {
-    getEffectivePermissionSettings(userId).then((settings) => setClipboardAllowed(settings.clipboard_helper));
+    getEffectivePermissionSettings(userId).then(async settings => { setClipboardAllowed(settings.clipboard_helper); if (settings.clipboard_helper) setHistory(await getClipboardHistory(userId)); });
   }, [userId]);
 
   const blocked = emergencyLocked || !clipboardAllowed;
@@ -42,6 +45,7 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
     try {
       const value = await navigator.clipboard.readText();
       setText(value);
+      setHistory(await captureClipboard(userId, value));
       setOutput('');
       await logActivity(userId, 'clipboard_pasted_by_user', `${value.length} characters`, { risk_level: 'medium' });
     } catch (error) {
@@ -91,7 +95,7 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
 
   return (
     <Screen>
-      <Text style={styles.heading}>Clipboard Helper</Text>
+      <Text style={styles.heading}>Clipboard Stream</Text>
       {busy ? <Text style={styles.help}>Processing text...</Text> : null}
       <Text style={styles.help}>Tokyo reads clipboard text only when you press Paste. It never polls clipboard automatically.</Text>
       {blocked ? (
@@ -128,6 +132,7 @@ export function ClipboardScreen({ emergencyLocked, onNavigate, userId }: Props) 
           <Text style={styles.output}>{output}</Text>
         </View>
       ) : null}
+      {!blocked && <View style={{ gap: spacing.sm, marginTop: spacing.lg }}><Text style={styles.outputTitle}>Captured history</Text><PrimaryButton tone="neutral" title="Capture current text" disabled={!text.trim()} onPress={async () => setHistory(await captureClipboard(userId, text))} /><PrimaryButton tone="danger" title="Clear clipboard history" disabled={!history.length} onPress={async () => { if (await confirmAction('Clear clipboard history?', 'Remove saved clipboard entries from this device?', 'Clear')) { await clearClipboardHistory(userId); setHistory([]); } }} />{history.map(entry => <Pressable key={entry.id} onPress={() => { setText(entry.text); setOutput(''); }} style={{ paddingVertical: spacing.md, borderBottomWidth: 1, borderColor: colors.border }}><Text numberOfLines={3} style={styles.output}>{entry.text}</Text><Text style={styles.help}>{new Date(entry.created_at).toLocaleString()}</Text></Pressable>)}</View>}
     </Screen>
   );
 }

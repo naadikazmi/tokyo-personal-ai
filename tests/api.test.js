@@ -17,6 +17,8 @@ test('HTTP routes enforce authentication, origin and lock boundaries', async t =
   assert.equal((await fetch(`${base}/api/security`, { headers })).status, 200);
   assert.equal((await fetch(`${base}/api/actions/execute`, { method: 'POST', headers, body: JSON.stringify({ type: 'list_files', payload: {} }) })).status, 403);
   assert.equal((await fetch(`${base}/api/memories`, { headers })).status, 404);
+  security.update({ permissions: { coding_helper: false } });
+  assert.equal((await fetch(`${base}/api/chat`, { method: 'POST', headers, body: JSON.stringify({ agentMode: 'coding', messages: [{ role: 'user', content: 'Explain code' }] }) })).status, 403);
   const researchBody = JSON.stringify({ query: 'architecture', searchProvider: 'openlibrary', sourcesOnly: true });
   assert.equal((await fetch(`${base}/api/research`, { method: 'POST', headers, body: researchBody })).status, 403);
   security.update({ permissions: { research_only: true } });

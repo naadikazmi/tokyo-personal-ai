@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { MarkdownContent } from '../components/ui/MarkdownContent';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
@@ -11,11 +12,14 @@ import type { LocalNote } from '../types/app';
 
 type Props = {
   userId: string;
+  newNoteRequest?: number;
+  onNewNoteHandled?: () => void;
 };
 
 const categories: LocalNote['category'][] = ['Study', 'Work', 'Personal', 'Ideas', 'Code', 'Other'];
 
-export function NotesScreen({ userId }: Props) {
+export function NotesScreen({ userId, newNoteRequest = 0, onNewNoteHandled }: Props) {
+  const { width } = useWindowDimensions();
   const [notes, setNotes] = useState<LocalNote[]>([]);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [title, setTitle] = useState('');
@@ -68,6 +72,7 @@ export function NotesScreen({ userId }: Props) {
     resetForm();
     await load();
   };
+  useEffect(() => { if (newNoteRequest) { resetForm(); onNewNoteHandled?.(); } }, [newNoteRequest]);
 
   const editNote = (note: LocalNote) => {
     setEditingId(note.id);
@@ -94,7 +99,6 @@ export function NotesScreen({ userId }: Props) {
   return (
     <Screen>
       <Text style={styles.heading}>Notes</Text>
-      <Text style={styles.help}>Create, edit, pin, categorize, and search local notes. Chat-created notes appear here too.</Text>
 
       <View style={styles.form}>
         <TextInput
@@ -111,14 +115,15 @@ export function NotesScreen({ userId }: Props) {
           onChangeText={setTitle}
           style={styles.input}
         />
-        <TextInput
+        <View style={[styles.editorLayout, width < 1000 && { flexDirection: 'column' }]}><View style={styles.editorPane}><Text style={styles.label}>Markdown</Text><TextInput
           multiline
+          accessibilityLabel="Markdown note editor"
           placeholder="Write the note"
           placeholderTextColor={colors.muted}
           value={content}
           onChangeText={setContent}
           style={[styles.input, styles.textArea]}
-        />
+        /></View><View style={styles.editorPane}><Text style={styles.label}>Preview</Text><View style={styles.preview}><MarkdownContent content={content || '*Empty note*'} /></View></View></View>
         <View style={styles.segmentRow}>
           {categories.map((item) => (
             <Pressable
@@ -147,7 +152,7 @@ export function NotesScreen({ userId }: Props) {
               <Text style={styles.meta}>{note.category} | {note.source} | {new Date(note.updated_at).toLocaleString()}</Text>
             </View>
           </View>
-          <Text style={styles.cardText}>{note.content}</Text>
+          <MarkdownContent content={note.content} />
           <View style={styles.actions}>
             <PrimaryButton tone="neutral" title={note.pinned ? 'Unpin' : 'Pin'} onPress={() => togglePin(note)} />
             <PrimaryButton tone="neutral" title="Edit" onPress={() => editNote(note)} />
@@ -160,6 +165,10 @@ export function NotesScreen({ userId }: Props) {
 }
 
 const styles = StyleSheet.create({
+  editorLayout: { flexDirection: 'row', gap: spacing.lg },
+  editorPane: { flex: 1, minWidth: 0 },
+  label: { color: colors.muted, fontSize: 12, paddingVertical: spacing.sm },
+  preview: { minHeight: 240, padding: spacing.md, borderWidth: 1, borderColor: colors.border, borderRadius: 6 },
   heading: {
     color: colors.text,
     fontSize: 22,
@@ -185,7 +194,7 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
   textArea: {
-    minHeight: 120,
+    minHeight: 240,
     textAlignVertical: 'top',
   },
   segmentRow: {

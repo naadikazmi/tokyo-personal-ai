@@ -30,6 +30,30 @@ Electron starts its own API and obtains its session through an isolated preload
 bridge. Do not launch a second API for that desktop instance. Local-only mode
 does not require a Supabase account; select Continue as Demo User.
 
+## Application Hubs
+
+The application has four primary destinations: Chat, Workspace, Memory and Settings.
+At widths of 768px and above, a collapsible sidebar replaces the mobile bottom tabs.
+Chat contains Normal, Coding, Research and Study modes; the avatar opens separately
+from the compact header. Conversations, folders, message editing, regeneration and
+cancellation remain available. Markdown responses include highlighted, copyable code.
+
+Workspace combines Notes (Markdown editor and live preview), PDF Studio (page viewer
+and document questions) and Planner. Memory combines persistent memories and the
+explicitly captured Clipboard Stream. Settings contains provider configuration,
+permissions, audit logs, the device file workspace and avatar settings.
+
+Ctrl+K / Cmd+K opens searchable navigation, agent modes and quick actions. Destructive
+history actions still ask for confirmation. `/code`, `/research`, `/study` and `/plan`
+select their corresponding workspace. The attachment button opens PDF Studio; it
+does not silently upload arbitrary documents to a cloud provider.
+
+Fresh browser PDF imports render the original pages. Reopened saved sessions and
+desktop-selected sessions show a labeled extracted-text preview: original PDF bytes
+are not persisted in browser storage. Re-upload a PDF to restore its original layout.
+Clipboard history is local, capped at 50 explicitly captured text entries, and not
+polled automatically. Local storage is not encrypted.
+
 ## AI Configuration
 
 Use `.env.example` as the configuration reference. Put private provider credentials
@@ -151,3 +175,5 @@ billing or every model's capabilities.
 See [implementation status](docs/upgrade-status.md) for tested changes, limitations
 and remaining work. The earlier [audit](docs/current-status-audit.md) describes the
 pre-upgrade baseline and is not a current feature inventory.
+See the [four-hub interface refactor](docs/navigation-refactor.md) for navigation,
+component ownership, security boundaries and browser verification details.

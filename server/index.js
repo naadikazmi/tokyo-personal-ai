@@ -47,6 +47,8 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && ['/api/chat', '/api/chat/stream'].includes(url.pathname)) {
+      if (body.agentMode !== undefined && !['normal', 'coding'].includes(body.agentMode)) throw fail('Invalid chat mode.', 400);
+      if (body.agentMode === 'coding') security.checkPermission('coding_helper');
       return await withJob(req, res, 'chat_only', async options => {
         if (url.pathname.endsWith('/stream')) {
           res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache', Connection: 'keep-alive' });

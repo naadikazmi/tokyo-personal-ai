@@ -3,6 +3,12 @@ import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { Screen } from '../components/Screen';
+import { DiagnosticSection } from '../components/ui/DiagnosticSection';
+import { AccessScreen } from './AccessScreen';
+import { ActivityLogsScreen } from './ActivityLogsScreen';
+import { FileWorkspaceScreen } from './FileWorkspaceScreen';
+import { AvatarModelSettingsScreen } from './AvatarModelSettingsScreen';
+import type { SettingsSection } from '../lib/navigation';
 import { ConnectionSettings } from '../components/ConnectionSettings';
 import { apiBaseUrl, getSettingsStatus, updateSecurity } from '../lib/api';
 import { logActivity } from '../lib/activity';
@@ -14,6 +20,7 @@ import { colors, spacing } from '../lib/theme';
 import type { AppTab, AssistantTone, PermissionSettings, SystemHealth, ThemeMode, UserSettings } from '../types/app';
 
 type Props = {
+  section?: SettingsSection;
   onSettingsSaved?: (settings: UserSettings) => void;
   emergencyLocked: boolean;
   onNavigate: (tab: AppTab) => void;
@@ -48,6 +55,7 @@ const automationPatch: Partial<PermissionSettings> = {
 };
 
 export function SettingsScreen({
+  section = 'preferences',
   emergencyLocked,
   onNavigate,
   onSettingsSaved,
@@ -56,6 +64,8 @@ export function SettingsScreen({
   userEmail,
   userId,
 }: Props) {
+  const [expanded, setExpanded] = useState<SettingsSection>(section);
+  useEffect(() => setExpanded(section), [section]);
   const [displayName, setDisplayName] = useState('');
   const [assistantName, setAssistantName] = useState('Tokyo');
   const [tone, setTone] = useState<AssistantTone>('Friendly');
@@ -295,7 +305,7 @@ export function SettingsScreen({
           <Text style={styles.statusText}>Device access: {hasAnyDeviceAccess(permissions) ? 'Some enabled' : 'Off'}</Text>
           <Text style={styles.statusText}>Automation: {hasAnyAutomationAccess(permissions) ? 'Some enabled' : 'Off'}</Text>
         </View>
-        <PrimaryButton tone="neutral" title="Open Audit Logs" onPress={() => onNavigate('logs')} />
+        <PrimaryButton tone="neutral" title="Open Audit Logs" onPress={() => setExpanded('logs')} />
       </View>
 
       <View style={styles.grid}>
@@ -351,6 +361,10 @@ export function SettingsScreen({
       </View>
 
       <PrimaryButton disabled={saving} title={saving ? 'Saving...' : 'Save settings'} onPress={saveSettings} />
+      <DiagnosticSection title="Permissions" open={expanded === 'permissions'} onToggle={() => setExpanded(expanded === 'permissions' ? 'preferences' : 'permissions')}><AccessScreen emergencyLocked={emergencyLocked} userId={userId} /></DiagnosticSection>
+      <DiagnosticSection title="System & Audit Logs" open={expanded === 'logs'} onToggle={() => setExpanded(expanded === 'logs' ? 'preferences' : 'logs')}><ActivityLogsScreen userId={userId} /></DiagnosticSection>
+      <DiagnosticSection title="Device File Workspace" open={expanded === 'files'} onToggle={() => setExpanded(expanded === 'files' ? 'preferences' : 'files')}><FileWorkspaceScreen emergencyLocked={emergencyLocked} userId={userId} /></DiagnosticSection>
+      <DiagnosticSection title="Avatar Profile" open={expanded === 'avatar'} onToggle={() => setExpanded(expanded === 'avatar' ? 'preferences' : 'avatar')}><AvatarModelSettingsScreen userId={userId} /></DiagnosticSection>
       <View style={styles.gap} />
       <PrimaryButton tone="danger" title={isSupabaseConfigured ? 'Log out' : 'Exit demo mode'} onPress={onSignOut} />
     </Screen>

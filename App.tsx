@@ -1,52 +1,74 @@
-import 'react-native-url-polyfill/auto';
-
-import { useEffect, useState } from 'react';
-import { StyleSheet, View, useWindowDimensions } from 'react-native';
-import { StatusBar } from 'expo-status-bar';
-import type { Session } from '@supabase/supabase-js';
-
-import { DemoModeBanner } from './src/components/layout/DemoModeBanner';
-import { ErrorBoundary } from './src/components/ErrorBoundary';
-import { TabBar } from './src/components/TabBar';
-import { TopBar } from './src/components/layout/TopBar';
-import { LoadingState } from './src/components/ui/LoadingState';
-import { syncUserProfile } from './src/lib/auth';
-import { logActivity } from './src/lib/activity';
-import { clearLocalAppSession, demoUser, getLocalAppSession, getLocalEmergencyLock, getLocalUserSettings, saveLocalAppSession } from './src/lib/localDemo';
-import { confirmAction, notifyUser } from './src/lib/dialogs';
-import { applyEmergencyLockPermissions } from './src/lib/permissions';
-import { getSecurityState } from './src/lib/api';
-import { stopVoice } from './src/lib/voice';
-import { colors } from './src/lib/theme';
-import { getSupabase, isSupabaseConfigured } from './src/lib/supabase';
-import { AccessScreen } from './src/screens/AccessScreen';
-import { ActivityLogsScreen } from './src/screens/ActivityLogsScreen';
-import { AuthScreen } from './src/screens/AuthScreen';
-import { AvatarModelSettingsScreen } from './src/screens/AvatarModelSettingsScreen';
-import { ChatScreen } from './src/screens/ChatScreen';
-import { ClipboardScreen } from './src/screens/ClipboardScreen';
-import { CodingHelperScreen } from './src/screens/CodingHelperScreen';
-import { HomeScreen } from './src/screens/HomeScreen';
-import { MemoriesScreen } from './src/screens/MemoriesScreen';
-import { NotesScreen } from './src/screens/NotesScreen';
-import { PdfNotesScreen } from './src/screens/PdfNotesScreen';
-import { PlannerScreen } from './src/screens/PlannerScreen';
-import { ResearchScreen } from './src/screens/ResearchScreen';
-import { ResetPasswordScreen } from './src/screens/ResetPasswordScreen';
-import { SettingsScreen } from './src/screens/SettingsScreen';
-import { StudyModeScreen } from './src/screens/StudyModeScreen';
-import { WorkspaceScreen } from './src/screens/WorkspaceScreen';
-import type { AppTab, AvatarState } from './src/types/app';
-
-const initialTab: AppTab = 'home';
-
-const isResetPasswordPath = () => typeof window !== 'undefined' && window.location.pathname === '/reset-password';
-
-const replaceBrowserPath = (path: string) => {
-  if (typeof window === 'undefined') return;
-  window.history.replaceState({}, '', `${window.location.origin}${path}`);
-};
-
+import "react-native-url-polyfill/auto";
+import { lazy, Suspense, useEffect, useState } from "react";
+import { StyleSheet, View, useWindowDimensions } from "react-native";
+import { StatusBar } from "expo-status-bar";
+import type { Session } from "@supabase/supabase-js";
+import { ErrorBoundary } from "./src/components/ErrorBoundary";
+import { DesktopSidebar } from "./src/components/layout/DesktopSidebar";
+import { TabBar } from "./src/components/layout/TabBar";
+import { TopBar } from "./src/components/layout/TopBar";
+import {
+  CommandPalette,
+  type Command,
+} from "./src/components/ui/CommandPalette";
+import { SegmentedTabs } from "./src/components/ui/SegmentedTabs";
+import { LoadingState } from "./src/components/ui/LoadingState";
+import { syncUserProfile } from "./src/lib/auth";
+import { logActivity } from "./src/lib/activity";
+import {
+  clearLocalAppSession,
+  demoUser,
+  getLocalAppSession,
+  getLocalEmergencyLock,
+  getLocalUserSettings,
+  saveLocalAppSession,
+} from "./src/lib/localDemo";
+import { confirmAction, notifyUser } from "./src/lib/dialogs";
+import { applyEmergencyLockPermissions } from "./src/lib/permissions";
+import { getSecurityState } from "./src/lib/api";
+import { stopVoice } from "./src/lib/voice";
+import { colors } from "./src/lib/theme";
+import {
+  resolveRoute,
+  type AgentMode,
+  type Hub,
+  type WorkspaceTab,
+  type SettingsSection,
+} from "./src/lib/navigation";
+import { getSupabase, isSupabaseConfigured } from "./src/lib/supabase";
+import { AuthScreen } from "./src/screens/AuthScreen";
+import { ResetPasswordScreen } from "./src/screens/ResetPasswordScreen";
+import type { AppTab, AvatarState } from "./src/types/app";
+const ChatScreen = lazy(() =>
+  import("./src/screens/ChatScreen").then((module) => ({
+    default: module.ChatScreen,
+  })),
+);
+const WorkspaceScreen = lazy(() =>
+  import("./src/screens/WorkspaceScreen").then((module) => ({
+    default: module.WorkspaceScreen,
+  })),
+);
+const MemoriesScreen = lazy(() =>
+  import("./src/screens/MemoriesScreen").then((module) => ({
+    default: module.MemoriesScreen,
+  })),
+);
+const SettingsScreen = lazy(() =>
+  import("./src/screens/SettingsScreen").then((module) => ({
+    default: module.SettingsScreen,
+  })),
+);
+const ResearchScreen = lazy(() =>
+  import("./src/screens/ResearchScreen").then((module) => ({
+    default: module.ResearchScreen,
+  })),
+);
+const StudyModeScreen = lazy(() =>
+  import("./src/screens/StudyModeScreen").then((module) => ({
+    default: module.StudyModeScreen,
+  })),
+);
 export default function App() {
   return (
     <ErrorBoundary>
@@ -54,307 +76,360 @@ export default function App() {
     </ErrorBoundary>
   );
 }
-
 function TokyoApp() {
   const { width } = useWindowDimensions();
   const [session, setSession] = useState<Session | null>(null);
-  const [loadingSession, setLoadingSession] = useState(true);
-  const [demoStarted, setDemoStarted] = useState(false);
-  const [activeTab, setActiveTab] = useState<AppTab>(initialTab);
-  const [emergencyLocked, setEmergencyLocked] = useState(false);
-  const [assistantName, setAssistantName] = useState('Tokyo');
+  const [loading, setLoading] = useState(true);
+  const [demo, setDemo] = useState(false);
+  const [hub, setHub] = useState<Hub>("chat");
+  const [mode, setMode] = useState<AgentMode>("normal");
+  const [workspace, setWorkspace] = useState<WorkspaceTab>("notes");
+  const [memory, setMemory] = useState<"memories" | "clipboard">("memories");
+  const [settingsSection, setSettingsSection] =
+    useState<SettingsSection>("preferences");
+  const [locked, setLocked] = useState(false);
+  const [name, setName] = useState("Tokyo");
   const [avatarVisible, setAvatarVisible] = useState(true);
   const [avatarAnimation, setAvatarAnimation] = useState(true);
-  const [liveAvatarState, setLiveAvatarState] = useState<AvatarState>('idle');
-  const [passwordRecoveryActive, setPasswordRecoveryActive] = useState(isResetPasswordPath);
-
+  const [avatarState, setAvatarState] = useState<AvatarState>("idle");
+  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [newChatRequest, setNewChatRequest] = useState(0);
+  const [clearHistoryRequest, setClearHistoryRequest] = useState(0);
+  const [newNoteRequest, setNewNoteRequest] = useState(0);
+  const [recovery, setRecovery] = useState(
+    () =>
+      typeof window !== "undefined" &&
+      window.location.pathname === "/reset-password",
+  );
+  const navigate = (tab: AppTab) => {
+    const route = resolveRoute(tab);
+    setHub(route.hub);
+    if (route.mode) setMode(route.mode);
+    if (route.workspace) setWorkspace(route.workspace);
+    if (route.memory) setMemory(route.memory);
+    if (route.settings) setSettingsSection(route.settings);
+  };
   useEffect(() => {
-    if (!isSupabaseConfigured) {
-      getLocalAppSession()
-        .then((demoSession) => {
-          if (demoSession?.mode === 'demo') {
-            setDemoStarted(true);
-            setActiveTab(demoSession.activeTab);
-          }
-        })
-        .finally(() => setLoadingSession(false));
-      return;
-    }
-
+    const restoreDemo = async () => {
+      const saved = await getLocalAppSession();
+      if (saved?.mode === "demo") {
+        setDemo(true);
+        navigate(saved.activeTab);
+      }
+    };
     const supabase = getSupabase();
-    if (!supabase) {
-      setLoadingSession(false);
+    if (!isSupabaseConfigured || !supabase) {
+      void restoreDemo().finally(() => setLoading(false));
       return;
     }
-
-    supabase.auth
+    void supabase.auth
       .getSession()
-      .then(async ({ data, error }) => {
-        if (error) {
-          console.warn('Could not restore Supabase session:', error.message);
-        }
+      .then(async ({ data }) => {
         setSession(data.session);
-        if (data.session?.user) {
-          void syncUserProfile(data.session.user);
-          setActiveTab(initialTab);
-          return;
-        }
-
-        const demoSession = await getLocalAppSession();
-        if (demoSession?.mode === 'demo') {
-          setDemoStarted(true);
-          setActiveTab(demoSession.activeTab);
-        }
+        if (data.session?.user) void syncUserProfile(data.session.user);
+        else await restoreDemo();
       })
-      .finally(() => setLoadingSession(false));
-
-    const { data: listener } = supabase.auth.onAuthStateChange((event, nextSession) => {
-      setSession(nextSession);
-      if (nextSession?.user) {
-        void syncUserProfile(nextSession.user);
-      }
-      if (event === 'PASSWORD_RECOVERY') {
-        setPasswordRecoveryActive(true);
-        setDemoStarted(false);
-        return;
-      }
-      if (event === 'SIGNED_IN') {
-        setDemoStarted(false);
-        setActiveTab(initialTab);
-      }
-    });
-
+      .catch((error) => console.warn("Session restore failed", error.message))
+      .finally(() => setLoading(false));
+    const { data: listener } = supabase.auth.onAuthStateChange(
+      (event, next) => {
+        setSession(next);
+        if (next?.user) void syncUserProfile(next.user);
+        if (event === "PASSWORD_RECOVERY") {
+          setRecovery(true);
+          setDemo(false);
+        }
+        if (event === "SIGNED_IN") {
+          setDemo(false);
+          setHub("chat");
+        }
+      },
+    );
     return () => listener.subscription.unsubscribe();
   }, []);
-
+  const activeUser = !demo && session?.user ? session.user : demoUser;
   useEffect(() => {
-    if (!session?.user && !demoStarted) return;
-    const activeUser = session?.user && !demoStarted ? session.user : demoUser;
-    getSecurityState().then(state => setEmergencyLocked(state.locked)).catch(() => getLocalEmergencyLock(activeUser.id).then(setEmergencyLocked));
-    getLocalUserSettings(activeUser.id).then((settings) => {
-      setAssistantName(settings.assistant_name);
-      setAvatarVisible(settings.avatar_visible ?? true);
-      setAvatarAnimation(settings.avatar_animation ?? true);
+    if (!demo && !session?.user) return;
+    getSecurityState()
+      .then((state) => setLocked(state.locked))
+      .catch(() => getLocalEmergencyLock(activeUser.id).then(setLocked));
+    getLocalUserSettings(activeUser.id).then((value) => {
+      setName(value.assistant_name);
+      setAvatarVisible(value.avatar_visible ?? true);
+      setAvatarAnimation(value.avatar_animation ?? true);
     });
-    logActivity(activeUser.id, 'app_opened');
-  }, [demoStarted, session?.user?.id]);
-
+    void logActivity(activeUser.id, "app_opened");
+  }, [demo, session?.user?.id]);
   useEffect(() => {
-    if (!demoStarted) return;
-    void saveLocalAppSession({ mode: 'demo', activeTab });
-  }, [activeTab, demoStarted]);
-
-  if (loadingSession) {
+    if (demo) void saveLocalAppSession({ mode: "demo", activeTab: hub });
+  }, [demo, hub]);
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const listener = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        setPaletteOpen((open) => !open);
+      }
+    };
+    window.addEventListener("keydown", listener, true);
+    return () => window.removeEventListener("keydown", listener, true);
+  }, []);
+  const resetPath = () => {
+    if (typeof window !== "undefined") window.history.replaceState({}, "", "/");
+    setRecovery(false);
+  };
+  const signOut = async () => {
+    if (demo) {
+      setDemo(false);
+      setHub("chat");
+      await clearLocalAppSession();
+      return;
+    }
+    const { error } = await getSupabase()!.auth.signOut();
+    if (error) notifyUser("Could not log out", error.message);
+    else setHub("chat");
+  };
+  const toggleLock = async () => {
+    if (
+      locked &&
+      !(await confirmAction(
+        "Unlock Tokyo?",
+        "Sensitive permissions stay off until manually restored.",
+        "Unlock",
+      ))
+    )
+      return;
+    stopVoice();
+    if (!locked) setLocked(true);
+    try {
+      await applyEmergencyLockPermissions(activeUser.id, !locked);
+      setLocked(!locked);
+      await logActivity(
+        activeUser.id,
+        locked ? "emergency_lock_disabled" : "emergency_lock_enabled",
+      );
+    } catch (error) {
+      notifyUser(
+        locked ? "Unlock failed" : "Local lock active",
+        error instanceof Error
+          ? error.message
+          : "The API could not confirm its lock.",
+      );
+    }
+  };
+  const commands: Command[] = [
+    ...(["chat", "workspace", "memory", "settings"] as const).map((item) => ({
+      id: item,
+      label: item[0].toUpperCase() + item.slice(1),
+      group: "Navigate",
+      run: () => navigate(item),
+    })),
+    ...(["normal", "coding", "research", "study"] as const).map((item) => ({
+      id: `mode-${item}`,
+      label: `${item[0].toUpperCase() + item.slice(1)} mode`,
+      group: "Agent",
+      run: () => {
+        setHub("chat");
+        setMode(item);
+      },
+    })),
+    {
+      id: "new-chat",
+      label: "New Chat",
+      group: "Action",
+      run: () => {
+        setHub("chat");
+        setMode("normal");
+        setNewChatRequest((value) => value + 1);
+      },
+    },
+    {
+      id: "new-note",
+      label: "New Note",
+      group: "Action",
+      run: () => {
+        setHub("workspace");
+        setWorkspace("notes");
+        setNewNoteRequest((value) => value + 1);
+      },
+    },
+    {
+      id: "lock",
+      label: locked ? "Unlock Tokyo" : "Lock Tokyo",
+      group: "Security",
+      run: () => {
+        void toggleLock();
+      },
+    },
+    {
+      id: "clear-history",
+      label: "Clear History",
+      group: "Action",
+      run: () => {
+        setHub("chat");
+        setMode("normal");
+        setClearHistoryRequest((value) => value + 1);
+      },
+    },
+    {
+      id: "file-workspace",
+      label: "Device File Workspace",
+      group: "Settings",
+      run: () => {
+        setHub("settings");
+        setSettingsSection("files");
+      },
+    },
+  ];
+  if (loading)
     return (
-      <View style={styles.centered}>
-        <LoadingState label="Starting Tokyo..." />
+      <View style={styles.center}>
+        <LoadingState label="Starting Tokyo" />
       </View>
     );
-  }
-
-  if (passwordRecoveryActive) {
+  if (recovery)
     return (
-      <>
-        <StatusBar style="dark" />
-        <ResetPasswordScreen
-          session={session}
-          onBackToLogin={() => {
-            replaceBrowserPath('/');
-            setPasswordRecoveryActive(false);
-          }}
-          onComplete={() => {
-            replaceBrowserPath('/');
-            setPasswordRecoveryActive(false);
-            setDemoStarted(false);
-            setActiveTab(initialTab);
-          }}
-        />
-      </>
+      <ResetPasswordScreen
+        session={session}
+        onBackToLogin={resetPath}
+        onComplete={() => {
+          resetPath();
+          setDemo(false);
+          setHub("chat");
+        }}
+      />
     );
-  }
-
-  if (!session?.user && !demoStarted) {
+  if (!demo && !session?.user)
     return (
-      <>
-        <StatusBar style="dark" />
-        <AuthScreen
-          onDemoContinue={async () => {
-            setDemoStarted(true);
-            setActiveTab(initialTab);
-            await saveLocalAppSession({ mode: 'demo', activeTab: initialTab });
-          }}
-        />
-      </>
+      <AuthScreen
+        onDemoContinue={async () => {
+          setDemo(true);
+          setHub("chat");
+          await saveLocalAppSession({ mode: "demo", activeTab: "chat" });
+        }}
+      />
     );
-  }
-
-  const usingSupabaseSession = Boolean(session?.user && !demoStarted);
-  const activeUser = usingSupabaseSession && session?.user ? session.user : demoUser;
-  const avatarState: AvatarState = emergencyLocked ? 'warning' : liveAvatarState;
-
-  const signOut = async () => {
-    if (!usingSupabaseSession) {
-      setDemoStarted(false);
-      setActiveTab(initialTab);
-      await clearLocalAppSession();
-      await logActivity(activeUser.id, 'demo_user_signed_out');
-      return;
-    }
-
-    const supabase = getSupabase();
-    if (!supabase) return;
-    const { error } = await supabase.auth.signOut();
-    if (error) {
-      notifyUser('Could not log out', error.message);
-      return;
-    }
-    setActiveTab(initialTab);
-  };
-
-  const toggleEmergencyLock = async () => {
-    if (emergencyLocked) {
-      const confirmed = await confirmAction(
-        'Unlock emergency lock?',
-        'Sensitive permissions stay off until you turn them back on manually.',
-        'Unlock',
-      );
-      if (confirmed) {
-        try {
-          await applyEmergencyLockPermissions(activeUser.id, false);
-          setEmergencyLocked(false);
-          await logActivity(activeUser.id, 'emergency_lock_disabled');
-        } catch (error) { notifyUser('Unlock failed', error instanceof Error ? error.message : 'Local API unavailable.'); }
-      }
-      return;
-    }
-
-    const nextValue = !emergencyLocked;
-    stopVoice();
-    setEmergencyLocked(nextValue);
-    try { await applyEmergencyLockPermissions(activeUser.id, nextValue); }
-    catch { notifyUser('Local lock active', 'Requests on this screen were cancelled, but the backend could not confirm its lock. Stop the local API to ensure all device access is disabled.'); }
-    await logActivity(activeUser.id, nextValue ? 'emergency_lock_enabled' : 'emergency_lock_disabled');
-  };
-
-  const renderScreen = () => {
-    switch (activeTab) {
-      case 'home':
-        return (
-          <HomeScreen
-            avatarAnimation={avatarAnimation}
-            avatarVisible={avatarVisible}
-            emergencyLocked={emergencyLocked}
-            liveAvatarState={avatarState}
-            onNavigate={setActiveTab}
-            userId={activeUser.id}
-          />
-        );
-      case 'chat':
-        return (
-          <ChatScreen
-            emergencyLocked={emergencyLocked}
-            onAvatarStateChange={setLiveAvatarState}
-            onNavigate={setActiveTab}
-            userId={activeUser.id}
-          />
-        );
-      case 'memories':
-        return <MemoriesScreen userId={activeUser.id} />;
-      case 'notes':
-        return <NotesScreen userId={activeUser.id} />;
-      case 'pdfNotes':
-        return <PdfNotesScreen emergencyLocked={emergencyLocked} userId={activeUser.id} />;
-      case 'permissions':
-        return <AccessScreen emergencyLocked={emergencyLocked} userId={activeUser.id} />;
-      case 'logs':
-        return <ActivityLogsScreen userId={activeUser.id} />;
-      case 'research':
-        return <ResearchScreen emergencyLocked={emergencyLocked} userId={activeUser.id} />;
-      case 'planner':
-        return <PlannerScreen userId={activeUser.id} />;
-      case 'study':
-        return <StudyModeScreen userId={activeUser.id} />;
-      case 'coding':
-        return <CodingHelperScreen userId={activeUser.id} />;
-      case 'workspace':
-        return <WorkspaceScreen emergencyLocked={emergencyLocked} userId={activeUser.id} />;
-      case 'clipboard':
-        return <ClipboardScreen emergencyLocked={emergencyLocked} onNavigate={setActiveTab} userId={activeUser.id} />;
-      case 'settings':
-        return (
-          <SettingsScreen
-            emergencyLocked={emergencyLocked}
-            onNavigate={setActiveTab}
-            onSettingsSaved={(settings) => {
-              setAssistantName(settings.assistant_name);
-              setAvatarVisible(settings.avatar_visible ?? true);
-              setAvatarAnimation(settings.avatar_animation ?? true);
-            }}
-            onSignOut={signOut}
-            onToggleEmergencyLock={toggleEmergencyLock}
-            userEmail={activeUser.email ?? 'Signed in'}
-            userId={activeUser.id}
-          />
-        );
-      case 'avatar':
-        return (
-          <AvatarModelSettingsScreen
-            userId={activeUser.id}
-            onAvatarChanged={(avatar) => setAssistantName(avatar.name)}
-          />
-        );
-      default:
-        return null;
-    }
-  };
-
   return (
-    <View style={styles.container}>
+    <View style={styles.root}>
       <StatusBar style="light" />
-      <View style={[styles.shell, width < 760 && { flexDirection: 'column' }]}>
-        <TabBar activeTab={activeTab} onChange={setActiveTab} />
+      <View style={styles.shell}>
+        {width >= 768 && (
+          <DesktopSidebar
+            active={hub}
+            onChange={navigate}
+            onCommands={() => setPaletteOpen(true)}
+          />
+        )}
         <View style={styles.main}>
           <TopBar
-            assistantName={assistantName}
-            avatarState={avatarState}
+            assistantName={name}
+            avatarState={locked ? "warning" : avatarState}
             avatarAnimation={avatarAnimation}
             avatarVisible={avatarVisible}
-            emergencyLocked={emergencyLocked}
-            onToggleEmergencyLock={toggleEmergencyLock}
+            emergencyLocked={locked}
+            onToggleEmergencyLock={toggleLock}
             onSignOut={signOut}
-            signOutLabel={usingSupabaseSession ? 'Log out' : 'Exit demo'}
+            signOutLabel={demo ? "Exit demo" : "Log out"}
+            onCommands={() => setPaletteOpen(true)}
           />
-          {!isSupabaseConfigured ? <DemoModeBanner /> : null}
-          <View style={styles.content}>{renderScreen()}</View>
+          <View style={styles.content}>
+            <Suspense fallback={<LoadingState label="Opening workspace" />}>
+              {hub === "chat" ? (
+                <View style={styles.content}>
+                  <SegmentedTabs
+                    items={[
+                      { id: "normal", label: "Normal" },
+                      { id: "coding", label: "Coding" },
+                      { id: "research", label: "Research" },
+                      { id: "study", label: "Study" },
+                    ]}
+                    value={mode}
+                    onChange={setMode}
+                  />
+                  <View style={styles.content}>
+                    {mode === "research" ? (
+                      <ResearchScreen
+                        emergencyLocked={locked}
+                        userId={activeUser.id}
+                      />
+                    ) : mode === "study" ? (
+                      <StudyModeScreen userId={activeUser.id} />
+                    ) : (
+                      <ChatScreen
+                        emergencyLocked={locked}
+                        onAvatarStateChange={setAvatarState}
+                        onNavigate={navigate}
+                        userId={activeUser.id}
+                        mode={mode}
+                        onModeChange={setMode}
+                        newChatRequest={newChatRequest}
+                        clearHistoryRequest={clearHistoryRequest}
+                        onCommandHandled={(command) =>
+                          command === "new"
+                            ? setNewChatRequest(0)
+                            : setClearHistoryRequest(0)
+                        }
+                        avatarVisible={avatarVisible}
+                        avatarAnimated={avatarAnimation}
+                      />
+                    )}
+                  </View>
+                </View>
+              ) : hub === "workspace" ? (
+                <WorkspaceScreen
+                  emergencyLocked={locked}
+                  userId={activeUser.id}
+                  tab={workspace}
+                  onTabChange={setWorkspace}
+                  newNoteRequest={newNoteRequest}
+                  onNewNoteHandled={() => setNewNoteRequest(0)}
+                />
+              ) : hub === "memory" ? (
+                <MemoriesScreen
+                  userId={activeUser.id}
+                  emergencyLocked={locked}
+                  onNavigate={navigate}
+                  tab={memory}
+                  onTabChange={setMemory}
+                />
+              ) : (
+                <SettingsScreen
+                  emergencyLocked={locked}
+                  onNavigate={navigate}
+                  section={settingsSection}
+                  onSettingsSaved={(value) => {
+                    setName(value.assistant_name);
+                    setAvatarVisible(value.avatar_visible ?? true);
+                    setAvatarAnimation(value.avatar_animation ?? true);
+                  }}
+                  onSignOut={signOut}
+                  onToggleEmergencyLock={toggleLock}
+                  userEmail={activeUser.email || "Signed in"}
+                  userId={activeUser.id}
+                />
+              )}
+            </Suspense>
+          </View>
+          {width < 768 && <TabBar active={hub} onChange={navigate} />}
         </View>
       </View>
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        commands={commands}
+      />
     </View>
   );
 }
-
 const styles = StyleSheet.create({
-  container: {
+  root: { flex: 1, backgroundColor: colors.background },
+  shell: { flex: 1, flexDirection: "row", width: "100%" },
+  main: { flex: 1, minWidth: 0, minHeight: 0 },
+  content: { flex: 1, minWidth: 0, minHeight: 0 },
+  center: {
     flex: 1,
+    justifyContent: "center",
+    alignItems: "center",
     backgroundColor: colors.background,
-  },
-  shell: {
-    flex: 1,
-    width: '100%',
-    maxWidth: 1480,
-    alignSelf: 'center',
-    flexDirection: 'row',
-  },
-  centered: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.background,
-  },
-  content: {
-    flex: 1,
-  },
-  main: {
-    flex: 1,
-    minWidth: 0,
   },
 });

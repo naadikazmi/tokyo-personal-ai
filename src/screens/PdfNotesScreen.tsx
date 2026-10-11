@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View, useWindowDimensions } from 'react-native';
+import { PdfViewer } from '../components/pdf/PdfViewer';
+import { MarkdownContent } from '../components/ui/MarkdownContent';
 
 import { PrimaryButton } from '../components/PrimaryButton';
 import { FlashcardPractice, QuizPractice } from '../components/StudyPractice';
@@ -24,6 +26,9 @@ type Props = {
 };
 
 export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
+  const { width } = useWindowDimensions();
+  const [page, setPage] = useState(1);
+  const [preview, setPreview] = useState<{ id: string; file: File } | null>(null);
   const [sessions, setSessions] = useState<PdfNotesSession[]>([]);
   const [active, setActive] = useState<PdfNotesSession | null>(null);
   const [loading, setLoading] = useState(false);
@@ -35,6 +40,7 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
   const [search, setSearch] = useState('');
   const [question, setQuestion] = useState('');
   const [answer, setAnswer] = useState('');
+  useEffect(() => { setPage(1); setAnswer(''); setQuestion(''); setSearch(''); }, [active?.id]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({
     summaries: true,
     definitions: true,
@@ -68,11 +74,15 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = 'application/pdf,.pdf';
+    input.style.display = 'none';
+    document.body.appendChild(input);
     input.onchange = async () => {
       const file = input.files?.[0];
-      if (!file) return;
-      await importPdfFile(file);
+      try { if (file) await importPdfFile(file); }
+      catch (error) { setNotice(error instanceof Error ? error.message : 'PDF import failed.'); }
+      finally { input.remove(); }
     };
+    input.addEventListener('cancel', () => input.remove(), { once: true });
     input.click();
   };
 
@@ -94,6 +104,7 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
         last_opened_at: new Date().toISOString(),
       });
       setActive(session);
+      setPreview({ id: session.id, file });
       await logActivity(userId, 'pdf_uploaded', file.name, { pages: session.page_count, size: session.file_size });
       await load();
       setNotice('PDF text extracted locally. Generate notes when ready.');
@@ -246,7 +257,7 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
       ) : <Text style={styles.empty}>No PDF loaded yet.</Text>}
 
       {active ? (
-        <View style={styles.card}>
+        <View style={[styles.documentLayout, width < 1050 && { flexDirection: 'column' }]}><PdfViewer pages={active.pages} file={preview?.id === active.id ? preview.file : undefined} page={page} onPageChange={setPage} /><View style={styles.chatPanel}>
           <Text style={styles.cardTitle}>Ask about this PDF</Text>
           <TextInput
             placeholder="Ask about this PDF..."
@@ -257,8 +268,8 @@ export function PdfNotesScreen({ emergencyLocked, userId }: Props) {
           />
           <PrimaryButton disabled={loading || emergencyLocked || !pdfAllowed} title="Ask PDF question" onPress={askQuestion} />
           <PrimaryButton tone="neutral" disabled={!question.trim()} title="Find local excerpts" onPress={() => setAnswer(answerPdfQuestionLocal(active.pages, question))} />
-          {answer ? <Text style={styles.text}>{answer}</Text> : null}
-        </View>
+          {answer ? <MarkdownContent content={answer} /> : null}
+        </View></View>
       ) : null}
 
       {active ? (
@@ -336,6 +347,8 @@ function Section({
 }
 
 const styles = StyleSheet.create({
+  documentLayout: { flexDirection: 'row', gap: spacing.lg, alignItems: 'stretch', marginBottom: spacing.lg },
+  chatPanel: { flex: 1, minWidth: 0, gap: spacing.sm, padding: spacing.md, borderLeftWidth: 1, borderColor: colors.border },
   heading: { color: colors.text, fontSize: 22, fontWeight: '900' },
   help: { color: colors.muted, marginTop: spacing.xs, marginBottom: spacing.md, lineHeight: 20 },
   warning: { color: colors.warning, marginBottom: spacing.md, fontWeight: '900' },

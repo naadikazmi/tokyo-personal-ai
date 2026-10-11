@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import { Linking, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { openApprovedLink } from '../lib/openLink';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { downloadText } from '../lib/export';
 
@@ -160,7 +161,7 @@ function ResearchCard({ report }: { report: ResearchReport }) {
       <Text style={styles.label}>Source links</Text>
       {report.sources.length === 0 ? <Text style={styles.text}>No live sources in offline mode.</Text> : null}
       {report.sources.map((source, index) => (
-        <Pressable key={source.url} onPress={async () => { if (/^https?:\/\//i.test(source.url) && await confirmAction('Open source?', source.url, 'Open')) await Linking.openURL(source.url); }}><Text style={styles.text}>[{index + 1}] {source.title}: {source.url}</Text></Pressable>
+        <Pressable key={source.url} onPress={() => { void openApprovedLink(source.url); }}><Text style={styles.text}>[{index + 1}] {source.title}: {source.url}</Text></Pressable>
       ))}
     </View>
   );

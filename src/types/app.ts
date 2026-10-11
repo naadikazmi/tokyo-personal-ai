@@ -1,4 +1,5 @@
 export type AppTab =
+  | 'memory'
   | 'home'
   | 'chat'
   | 'notes'
