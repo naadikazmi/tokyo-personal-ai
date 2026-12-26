@@ -193,7 +193,16 @@ export function MemoriesScreen({ userId }: Props) {
 
   const toggleMemory = async (memory: Memory) => {
     if (mode !== 'Local') {
-      setNotice('Memory enable/disable is currently local-only. Edit or delete Supabase memories from this screen.');
+      const supabase = getSupabase();
+      if (!supabase) return;
+      const { error } = await supabase.from('memories')
+        .update({ enabled: memory.enabled === false })
+        .eq('id', memory.id).eq('user_id', userId);
+      if (error) {
+        setNotice('Unable to update cloud memory preference. Check your database migration.');
+        return;
+      }
+      await loadMemories();
       return;
     }
     await toggleLocalMemory(userId, memory.id);
@@ -227,7 +236,10 @@ export function MemoriesScreen({ userId }: Props) {
         content: memory.content,
         tags: memory.tags,
         source: memory.source ?? 'local',
+        client_id: memory.id,
+        enabled: memory.enabled !== false,
       })),
+      { onConflict: 'user_id,client_id' },
     );
     if (error) {
       console.error('Memory sync failed:', error);

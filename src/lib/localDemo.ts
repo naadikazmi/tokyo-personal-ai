@@ -297,7 +297,7 @@ export async function saveLocalMemory(
       )
     : [
         {
-          id: `${Date.now()}-memory`,
+          id: `${Date.now()}-memory-${Math.random().toString(36).slice(2, 10)}`,
           user_id: userId,
           ...memory,
           created_at: timestamp,

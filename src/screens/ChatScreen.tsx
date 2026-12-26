@@ -161,7 +161,7 @@ export function ChatScreen({ emergencyLocked, onAvatarStateChange, onNavigate, u
       setMemories((await getLocalMemories(userId)).filter((memory) => memory.enabled !== false));
       setMemoryFallbackActive(true);
     } else {
-      setMemories(memoryData ?? []);
+      setMemories((memoryData ?? []).filter((memory) => memory.enabled !== false));
       setMemoryFallbackActive(false);
     }
     setPermissions(effectivePermissions);

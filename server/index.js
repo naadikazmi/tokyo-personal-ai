@@ -3,7 +3,9 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { createClient } = require('@supabase/supabase-js');
+const createClient = (...args) => require('@supabase/supabase-js').createClient(...args);
+const { validateRequest, isTrustedOrigin, readJsonBody, approvedWorkspace, resolveWorkspaceTarget,
+  createNewTextFile, isPublicSupabaseKey, bearerToken, ownedPayload } = require('./security');
 
 loadEnvFiles();
 
@@ -14,25 +16,26 @@ const OPENAI_MODEL = process.env.OPENAI_MODEL || 'gpt-4.1-mini';
 const RESEARCH_PROVIDER = (process.env.RESEARCH_PROVIDER || '').toLowerCase();
 const RESEARCH_API_KEY = process.env.RESEARCH_API_KEY || '';
 const SUPABASE_URL = normalizeSupabaseUrl(process.env.SUPABASE_URL || process.env.EXPO_PUBLIC_SUPABASE_URL || '');
-const SUPABASE_KEY =
-  process.env.SUPABASE_SERVICE_ROLE_KEY ||
-  process.env.SUPABASE_ANON_KEY ||
-  process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY ||
-  '';
-
-const supabase = SUPABASE_URL && SUPABASE_KEY ? createClient(SUPABASE_URL, SUPABASE_KEY) : null;
+// Never initialize the user-facing local API with a service-role key.
+const SUPABASE_KEY = process.env.SUPABASE_ANON_KEY || process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY || '';
+const TRUSTED_ORIGINS = process.env.TOKYO_TRUSTED_ORIGINS || '';
+const DEVICE_ACTIONS_ENABLED = process.env.TOKYO_ENABLE_DEVICE_ACTIONS === 'true';
+const supabase = SUPABASE_URL && isPublicSupabaseKey(SUPABASE_KEY)
+  ? createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: false, autoRefreshToken: false } })
+  : null;
 
 const server = http.createServer(async (req, res) => {
-  setCors(res);
-  if (req.method === 'OPTIONS') {
-    res.writeHead(204);
-    res.end();
-    return;
-  }
-
   try {
-    const url = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
-    const body = ['POST', 'PUT', 'DELETE'].includes(req.method || '') ? await readBody(req) : {};
+    validateRequest(req, TRUSTED_ORIGINS);
+    setCors(req, res);
+    if (req.method === 'OPTIONS') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    const url = new URL(req.url || '/', 'http://localhost');
+    const body = ['POST', 'PUT'].includes(req.method || '') ? await readJsonBody(req) : {};
 
     if (req.method === 'GET' && url.pathname === '/api/settings/status') {
       return json(res, 200, await getHealthStatus());
@@ -51,7 +54,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'POST' && url.pathname === '/api/research') {
-      return json(res, 200, await handleResearch(body));
+      return json(res, 200, await handleResearch(body, req));
     }
 
     if (req.method === 'POST' && url.pathname === '/api/pdf/extract-file') {
@@ -63,25 +66,25 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (url.pathname === '/api/memories') {
-      return handleCollection(res, 'memories', req.method, body, url);
+      return await handleCollection(req, res, 'memories', req.method, body, url);
     }
     if (url.pathname.startsWith('/api/memories/')) {
-      return handleItem(res, 'memories', req.method, body, url.pathname.split('/').pop());
+      return await handleItem(req, res, 'memories', req.method, body, url.pathname.split('/').pop());
     }
     if (url.pathname === '/api/activity-logs') {
-      return handleCollection(res, 'activity_logs', req.method, body, url);
+      return await handleCollection(req, res, 'activity_logs', req.method, body, url);
     }
     if (url.pathname === '/api/avatars') {
-      return handleCollection(res, 'avatars', req.method, body, url);
+      return await handleCollection(req, res, 'avatars', req.method, body, url);
     }
     if (url.pathname.startsWith('/api/avatars/')) {
-      return handleItem(res, 'avatars', req.method, body, url.pathname.split('/').pop());
+      return await handleItem(req, res, 'avatars', req.method, body, url.pathname.split('/').pop());
     }
     if (req.method === 'POST' && url.pathname === '/api/permissions/update') {
-      return handlePermissionUpdate(res, body);
+      return await handlePermissionUpdate(req, res, body);
     }
     if (req.method === 'POST' && url.pathname === '/api/emergency-lock') {
-      return handleEmergencyLock(res, body);
+      return await handleEmergencyLock(req, res, body);
     }
 
     return json(res, 404, { error: 'API route not found.', code: 'NOT_FOUND' });
@@ -97,6 +100,9 @@ const server = http.createServer(async (req, res) => {
 });
 
 function startServer({ preferredPort = PREFERRED_PORT, host = HOST } = {}) {
+  if (!['127.0.0.1', 'localhost', '::1'].includes(host)) {
+    return Promise.reject(setupError('Tokyo must bind to localhost.', 'HOST_NOT_ALLOWED', 403));
+  }
   return listenWithRetry(preferredPort, host);
 }
 
@@ -182,8 +188,11 @@ function normalizeSupabaseUrl(url) {
   return url.trim().replace(/\/rest\/v1\/?$/, '').replace(/\/$/, '');
 }
 
-function setCors(res) {
-  res.setHeader('Access-Control-Allow-Origin', '*');
+function setCors(req, res) {
+  if (isTrustedOrigin(req.headers.origin, TRUSTED_ORIGINS)) {
+    res.setHeader('Access-Control-Allow-Origin', req.headers.origin);
+    res.setHeader('Vary', 'Origin');
+  }
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
   res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,DELETE,OPTIONS');
 }
@@ -191,18 +200,6 @@ function setCors(res) {
 function json(res, status, payload) {
   res.writeHead(status, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(payload));
-}
-
-async function readBody(req) {
-  const chunks = [];
-  for await (const chunk of req) chunks.push(chunk);
-  const raw = Buffer.concat(chunks).toString('utf8');
-  if (!raw) return {};
-  try {
-    return JSON.parse(raw);
-  } catch {
-    throw setupError('Invalid JSON request body.', 'INVALID_JSON', 400);
-  }
 }
 
 function setupError(message, code = 'SETUP_REQUIRED', status = 503) {
@@ -265,6 +262,9 @@ async function testLogs() {
 
 async function handleChat(body) {
   const messages = Array.isArray(body.messages) ? body.messages : [];
+  if (messages.length > 100 || messages.some(message => !message || typeof message.content !== 'string' || message.content.length > 32000)) {
+    throw setupError('Chat request exceeds permitted message limits.', 'BAD_CHAT_REQUEST', 400);
+  }
   const latest = messages[messages.length - 1];
   if (!latest || latest.role !== 'user' || !String(latest.content || '').trim()) {
     throw setupError('Chat requires a non-empty user message.', 'BAD_CHAT_REQUEST', 400);
@@ -308,9 +308,11 @@ async function handleChat(body) {
   return { reply: data, mode: 'openai' };
 }
 
-async function handleResearch(body) {
+async function handleResearch(body, req) {
   const query = String(body.query || '').trim();
-  if (!query) throw setupError('Research requires a non-empty query.', 'BAD_RESEARCH_REQUEST', 400);
+  if (!query || query.length > 4000) throw setupError('Research requires a query from 1 to 4000 characters.', 'BAD_RESEARCH_REQUEST', 400);
+  const cloudUser = supabase && bearerToken(req.headers) && body.userId !== 'local-demo-user'
+    ? await requireUser(req) : null;
   const safety = classifySafetyIntent(query);
   if (safety.blocked || safety.educationalReply) {
     return { report: buildSafetyResearchReport(body.userId, query, safety.educationalReply) };
@@ -353,7 +355,7 @@ async function handleResearch(body) {
   try {
     parsed = JSON.parse(content);
   } catch (error) {
-    console.error('OpenAI research JSON parse failed:', error, content);
+    console.error('OpenAI research JSON parse failed:', error.message);
     throw setupError('Research synthesis failed to return valid JSON. Check backend logs.', 'RESEARCH_SYNTHESIS_FAILED', 502);
   }
 
@@ -376,9 +378,10 @@ async function handleResearch(body) {
     created_at: new Date().toISOString(),
   };
 
-  if (supabase && body.userId) {
-    const { error } = await supabase.from('research_history').insert({
-      user_id: String(body.userId),
+  if (cloudUser) {
+    const { client, userId } = cloudUser;
+    const { error } = await client.from('research_history').insert({
+      user_id: userId,
       query,
       result: report.result,
       sources,
@@ -440,39 +443,48 @@ async function extractPdfFile(body) {
   if (!filePath || path.extname(filePath).toLowerCase() !== '.pdf') {
     throw setupError('Choose a valid PDF file.', 'BAD_PDF_FILE', 400);
   }
-  const resolved = path.resolve(filePath);
-  if (!fs.existsSync(resolved) || !fs.statSync(resolved).isFile()) {
+  // A renderer-provided filename is not an authorization to read arbitrary files.
+  const root = approvedWorkspace(defaultSafeWorkspace(), defaultSafeWorkspace());
+  if (!fs.existsSync(filePath)) {
     throw setupError('The selected PDF file does not exist.', 'PDF_NOT_FOUND', 404);
+  }
+  const resolved = resolveWorkspaceTarget(root, filePath);
+  if (!fs.statSync(resolved).isFile()) {
+    throw setupError('The selected PDF file does not exist.', 'PDF_NOT_FOUND', 404);
+  }
+  if (fs.statSync(resolved).size > 20 * 1024 * 1024) {
+    throw setupError('PDF exceeds the 20 MB local extraction limit.', 'PDF_TOO_LARGE', 413);
   }
   const buffer = fs.readFileSync(resolved);
   const pdfjs = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = pdfjs.getDocument({ data: new Uint8Array(buffer), disableWorker: true });
-  const pdf = await task.promise;
-  const pages = [];
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
-    const page = await pdf.getPage(pageNumber);
-    const content = await page.getTextContent();
-    const text = content.items
-      .map((item) => item.str || '')
-      .join(' ')
-      .replace(/\s+/g, ' ')
-      .trim();
-    pages.push({ page: pageNumber, text });
+  try {
+    const pdf = await task.promise;
+    if (pdf.numPages > 200) throw setupError('PDF exceeds the 200-page extraction limit.', 'PDF_TOO_MANY_PAGES', 413);
+    const pages = [];
+    for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber += 1) {
+      const page = await pdf.getPage(pageNumber);
+      const content = await page.getTextContent();
+      const text = content.items.map(item => item.str || '').join(' ').replace(/\s+/g, ' ').trim();
+      pages.push({ page: pageNumber, text });
+    }
+    if (!pages.some(page => page.text.trim())) {
+      throw setupError('This PDF may be scanned/image-based. OCR is not available yet.', 'PDF_TEXT_EMPTY', 422);
+    }
+    return {
+      file_name: path.basename(resolved), file_size: buffer.length, file_path: resolved,
+      page_count: pdf.numPages, pages,
+    };
+  } finally {
+    await task.destroy();
   }
-  if (!pages.some((page) => page.text.trim())) {
-    throw setupError('This PDF may be scanned/image-based. OCR is not available yet.', 'PDF_TEXT_EMPTY', 422);
-  }
-  return {
-    file_name: path.basename(resolved),
-    file_size: buffer.length,
-    file_path: resolved,
-    page_count: pages.length,
-    pages,
-  };
 }
 
 async function generatePdfNotes(body) {
   const pages = Array.isArray(body.pages) ? body.pages : [];
+  if (pages.length > 200 || pages.some(page => !page || typeof page.text !== 'string' || !Number.isInteger(page.page))) {
+    throw setupError('Invalid PDF page data or page limit exceeded.', 'BAD_PDF_NOTES', 400);
+  }
   if (pages.length === 0) throw setupError('PDF notes require extracted page text.', 'BAD_PDF_NOTES', 400);
   if (!OPENAI_API_KEY) {
     return { notes: buildLocalPdfNotes(pages), mode: 'local' };
@@ -566,6 +578,7 @@ function findPdfTermPage(pages, term) {
 async function callOpenAI(messages, temperature, jsonMode = false) {
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
+    signal: AbortSignal.timeout(45000),
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${OPENAI_API_KEY}`,
@@ -579,7 +592,7 @@ async function callOpenAI(messages, temperature, jsonMode = false) {
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
-    console.error('OpenAI request failed:', data);
+    console.error('OpenAI request failed:', response.status);
     throw setupError(data.error?.message || 'OpenAI request failed. Check API key and model.', 'OPENAI_REQUEST_FAILED', response.status);
   }
   const content = data.choices?.[0]?.message?.content?.trim();
@@ -798,10 +811,14 @@ function getActionStatus() {
     desktop: Boolean(process.versions?.electron),
     platform: process.platform,
     safeWorkspace: defaultSafeWorkspace(),
+    deviceActionsEnabled: DEVICE_ACTIONS_ENABLED,
   };
 }
 
 async function executeAction(body) {
+  if (!DEVICE_ACTIONS_ENABLED) {
+    throw setupError('Device actions are disabled by default pending stronger approval enforcement. See the README.', 'DEVICE_ACTIONS_DISABLED', 403);
+  }
   const type = String(body.type || '');
   const payload = body.payload && typeof body.payload === 'object' ? body.payload : {};
 
@@ -841,7 +858,7 @@ function openApp(appName) {
 function openWebsite(rawUrl) {
   const url = normalizeWebsiteUrl(rawUrl);
   if (!url) throw setupError('A valid http or https website is required.', 'BAD_WEBSITE_URL', 400);
-  spawnDetached('cmd.exe', ['/c', 'start', '""', url]);
+  spawnDetached('explorer.exe', [url]);
   return { ok: true, message: `Opened ${url} in the default browser.`, data: { url } };
 }
 
@@ -865,7 +882,7 @@ function testWorkspace(payload) {
 
 function listWorkspaceFiles(payload) {
   const safeFolder = resolveSafeWorkspace(payload.safeFolder);
-  const entries = fs.readdirSync(safeFolder, { withFileTypes: true }).slice(0, 40).map((entry) => ({
+  const entries = fs.readdirSync(safeFolder, { withFileTypes: true }).filter(entry => !entry.isSymbolicLink()).slice(0, 40).map((entry) => ({
     name: entry.name,
     path: path.join(safeFolder, entry.name),
     type: entry.isDirectory() ? 'folder' : 'file',
@@ -885,11 +902,8 @@ function openSafePath(payload) {
 }
 
 function createTextFile(payload) {
-  const filename = sanitizeFilename(String(payload.filename || 'tokyo-note.txt'));
-  const target = resolveInsideSafeWorkspace(payload.safeFolder, filename);
-  const content = String(payload.content || '');
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  fs.writeFileSync(target, content, 'utf8');
+  const root = resolveSafeWorkspace(payload.safeFolder);
+  const target = createNewTextFile(root, String(payload.filename || 'tokyo-note.txt'), payload.content || '');
   return { ok: true, message: `Created ${target}.`, data: { path: target } };
 }
 
@@ -925,34 +939,15 @@ function normalizeWebsiteUrl(rawUrl) {
 }
 
 function defaultSafeWorkspace() {
-  return path.join(os.homedir(), 'Documents', 'Tokyo Personal AI Workspace');
+  return path.resolve(process.env.TOKYO_SAFE_WORKSPACE || path.join(os.homedir(), 'Documents', 'Tokyo Personal AI Workspace'));
 }
 
 function resolveSafeWorkspace(rawSafeFolder) {
-  if (!String(rawSafeFolder || '').trim()) {
-    throw setupError(
-      'Set a safe workspace folder in Tokyo before running file actions.',
-      'SAFE_WORKSPACE_REQUIRED',
-      400,
-    );
-  }
-  const safeFolder = path.resolve(String(rawSafeFolder));
-  fs.mkdirSync(safeFolder, { recursive: true });
-  return safeFolder;
+  return approvedWorkspace(defaultSafeWorkspace(), rawSafeFolder);
 }
 
 function resolveInsideSafeWorkspace(rawSafeFolder, relativeTarget) {
-  const safeFolder = resolveSafeWorkspace(rawSafeFolder);
-  const target = path.resolve(safeFolder, String(relativeTarget || '').replace(/^[/\\]+/, ''));
-  if (target !== safeFolder && !target.startsWith(`${safeFolder}${path.sep}`)) {
-    throw setupError('Path is outside the configured safe folder.', 'PATH_OUTSIDE_SAFE_FOLDER', 400);
-  }
-  return target;
-}
-
-function sanitizeFilename(filename) {
-  const clean = filename.replace(/[<>:"/\\|?*\x00-\x1F]/g, '-').trim();
-  return clean || 'tokyo-note.txt';
+  return resolveWorkspaceTarget(resolveSafeWorkspace(rawSafeFolder), relativeTarget);
 }
 
 function walkFileNames(folder, query, results, depth) {
@@ -965,6 +960,7 @@ function walkFileNames(folder, query, results, depth) {
   }
   for (const entry of entries) {
     if (results.length >= 30) return;
+    if (entry.isSymbolicLink()) continue;
     const fullPath = path.join(folder, entry.name);
     if (entry.name.toLowerCase().includes(query)) {
       results.push({ name: entry.name, path: fullPath, type: entry.isDirectory() ? 'folder' : 'file' });
@@ -975,83 +971,89 @@ function walkFileNames(folder, query, results, depth) {
   }
 }
 
-async function requireSupabase() {
+async function requireUser(req) {
   if (!supabase) {
-    throw setupError('Supabase is not connected on the API server. Set SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY.', 'SUPABASE_NOT_CONFIGURED');
+    throw setupError('Configure a Supabase URL and public anon/publishable key on the API server.', 'SUPABASE_NOT_CONFIGURED');
   }
-  return supabase;
+  const token = bearerToken(req.headers);
+  if (!token) throw setupError('Sign in to access cloud data.', 'AUTH_REQUIRED', 401);
+  const { data, error } = await supabase.auth.getUser(token);
+  if (error || !data.user) throw setupError('Session is invalid or expired.', 'INVALID_SESSION', 401);
+  const client = createClient(SUPABASE_URL, SUPABASE_KEY, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { headers: { Authorization: `Bearer ${token}` } },
+  });
+  return { client, userId: data.user.id };
 }
 
-async function handleCollection(res, table, method, body, url) {
-  const client = await requireSupabase();
+const collectionFields = {
+  memories: ['title', 'content', 'tags', 'source'],
+  activity_logs: ['action_type', 'detail', 'metadata'],
+  avatars: ['name', 'personality', 'appearance', 'voice_style', 'is_active'],
+};
+
+async function handleCollection(req, res, table, method, body, url) {
+  const { client, userId } = await requireUser(req);
   if (method === 'GET') {
-    const userId = url.searchParams.get('user_id');
-    let query = client.from(table).select('*').limit(100);
-    if (userId) query = query.eq('user_id', userId);
-    query = query.order(table === 'activity_logs' ? 'created_at' : 'created_at', { ascending: false });
-    const { data, error } = await query;
-    if (error) throw setupError(error.message, 'SUPABASE_QUERY_FAILED', 500);
+    const requestedUser = url.searchParams.get('user_id');
+    if (requestedUser && requestedUser !== userId) return json(res, 403, { error: 'Access denied.', code: 'FORBIDDEN' });
+    const { data, error } = await client.from(table).select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(100);
+    if (error) throw setupError('Cloud data could not be loaded.', 'SUPABASE_QUERY_FAILED', 500);
     return json(res, 200, { data });
   }
   if (method === 'POST') {
-    const { data, error } = await client.from(table).insert(body).select().single();
-    if (error) throw setupError(error.message, 'SUPABASE_INSERT_FAILED', 500);
+    const payload = ownedPayload(body, userId, collectionFields[table]);
+    const { data, error } = await client.from(table).insert(payload).select().single();
+    if (error) throw setupError('Cloud record could not be saved.', 'SUPABASE_INSERT_FAILED', 500);
     return json(res, 200, { ok: true, data, message: `${table} saved.` });
   }
   return json(res, 405, { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' });
 }
 
-async function handleItem(res, table, method, body, id) {
-  const client = await requireSupabase();
+async function handleItem(req, res, table, method, body, id) {
+  const { client, userId } = await requireUser(req);
   if (!id) return json(res, 400, { error: 'Missing item id.', code: 'BAD_REQUEST' });
   if (method === 'PUT') {
-    const { data, error } = await client.from(table).update(body).eq('id', id).select().single();
-    if (error) throw setupError(error.message, 'SUPABASE_UPDATE_FAILED', 500);
+    const payload = ownedPayload(body, userId, collectionFields[table]);
+    const { data, error } = await client.from(table).update(payload).eq('id', id).eq('user_id', userId).select().maybeSingle();
+    if (error) throw setupError('Cloud record could not be updated.', 'SUPABASE_UPDATE_FAILED', 500);
+    if (!data) return json(res, 404, { error: 'Record not found.', code: 'NOT_FOUND' });
     return json(res, 200, { ok: true, data });
   }
   if (method === 'DELETE') {
-    const { error } = await client.from(table).delete().eq('id', id);
-    if (error) throw setupError(error.message, 'SUPABASE_DELETE_FAILED', 500);
+    const { data, error } = await client.from(table).delete().eq('id', id).eq('user_id', userId).select('id').maybeSingle();
+    if (error) throw setupError('Cloud record could not be deleted.', 'SUPABASE_DELETE_FAILED', 500);
+    if (!data) return json(res, 404, { error: 'Record not found.', code: 'NOT_FOUND' });
     return json(res, 200, { ok: true });
   }
   return json(res, 405, { error: 'Method not allowed.', code: 'METHOD_NOT_ALLOWED' });
 }
 
-async function handlePermissionUpdate(res, body) {
-  const client = await requireSupabase();
-  const { user_id, permission_key, enabled, risk_level } = body;
-  if (!user_id || !permission_key) return json(res, 400, { error: 'user_id and permission_key are required.', code: 'BAD_REQUEST' });
-  const { data, error } = await client
-    .from('permissions')
-    .upsert({ user_id, permission_key, enabled: Boolean(enabled), risk_level: risk_level || 'high' }, { onConflict: 'user_id,permission_key' })
-    .select()
-    .single();
-  if (error) throw setupError(error.message, 'SUPABASE_PERMISSION_FAILED', 500);
+async function handlePermissionUpdate(req, res, body) {
+  const { client, userId } = await requireUser(req);
+  const { permission_key, enabled, risk_level } = body;
+  if (typeof permission_key !== 'string' || typeof enabled !== 'boolean') {
+    return json(res, 400, { error: 'Valid permission_key and enabled are required.', code: 'BAD_REQUEST' });
+  }
+  const { data, error } = await client.from('permissions')
+    .upsert({ user_id: userId, permission_key, enabled, risk_level: risk_level || 'high' }, { onConflict: 'user_id,permission_key' })
+    .select().single();
+  if (error) throw setupError('Permission could not be saved.', 'SUPABASE_PERMISSION_FAILED', 500);
   return json(res, 200, { ok: true, data });
 }
 
-async function handleEmergencyLock(res, body) {
-  const client = await requireSupabase();
-  const userId = body.user_id;
-  if (!userId) return json(res, 400, { error: 'user_id is required.', code: 'BAD_REQUEST' });
+async function handleEmergencyLock(req, res) {
+  const { client, userId } = await requireUser(req);
   const riskyKeys = [
-    'open_apps',
-    'open_websites',
-    'file_read_access',
-    'file_write_access',
-    'clipboard_helper',
-    'browser_automation',
-    'device_control_placeholder',
-    'system_command_access',
-    'full_device_control',
+    'open_apps', 'open_websites', 'file_read_access', 'file_write_access',
+    'clipboard_helper', 'browser_automation', 'device_control_placeholder',
+    'system_command_access', 'full_device_control',
   ];
-  const rows = riskyKeys.map((permission_key) => ({ user_id: userId, permission_key, enabled: false, risk_level: 'critical' }));
+  const rows = riskyKeys.map(permission_key => ({ user_id: userId, permission_key, enabled: false, risk_level: 'critical' }));
   const { error } = await client.from('permissions').upsert(rows, { onConflict: 'user_id,permission_key' });
-  if (error) throw setupError(error.message, 'SUPABASE_LOCK_FAILED', 500);
+  if (error) throw setupError('Emergency permission update failed.', 'SUPABASE_LOCK_FAILED', 500);
   await client.from('activity_logs').insert({
-    user_id: userId,
-    action_type: 'emergency_lock_enabled',
-    detail: 'Risky permissions disabled by emergency lock.',
+    user_id: userId, action_type: 'emergency_lock_enabled', detail: 'Risky permissions disabled by emergency lock.',
     metadata: { risky_permissions_disabled: riskyKeys },
   });
   return json(res, 200, { ok: true, disabled: riskyKeys });

@@ -48,7 +48,7 @@ npm run build:web
 
 For changes affecting the Electron shell or startup flow, also test `npm run desktop:dev`; for packaging changes, test `npm run desktop:pack` on Windows. Do not commit the generated output.
 
-There is no dedicated automated test script currently declared in `package.json`. Manually smoke-test the affected flows and record what you ran. Depending on the change, test demo startup, chat fallback, integration error handling, permission denials, Emergency Lock, safe workspace boundaries, and authentication or data synchronization with disposable test accounts. Avoid claims that checks passed if they were not run.
+Run `npm test` for the backend regression suite. Add tests for behavior changes and use `npm run typecheck` for TypeScript. See [SECURITY.md](SECURITY.md) for private vulnerability reporting. Manually smoke-test the affected flows and record what you ran. Depending on the change, test demo startup, chat fallback, integration error handling, permission denials, Emergency Lock, safe workspace boundaries, and authentication or data synchronization with disposable test accounts. Avoid claims that checks passed if they were not run.
 
 ## Pull request process
 
