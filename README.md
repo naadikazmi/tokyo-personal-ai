@@ -4,7 +4,7 @@ A local-first personal AI assistant for Windows, with browser and Electron deskt
 
 **Status:** Early-stage personal project; intended for local, single-user development. Not a production-ready multi-user service.
 
-[Getting started](#easiest-start-on-windows) · [Configuration](#environment-variables) · [Features](#practical-features) · [Architecture](#architecture) · [Troubleshooting](#troubleshooting) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
+[Getting started](#easiest-start-on-windows) · [Configuration](#environment-variables) · [Features](#practical-features) · [Architecture](#architecture) · [Troubleshooting](#troubleshooting) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE) · [Roadmap](ROADMAP.md) · [Security](SECURITY.md)
 
 ## Overview
 
@@ -47,13 +47,13 @@ Typical request flow: browser or Electron UI → local Node.js API → local res
 
 ## Security and privacy
 
-- Keep Tokyo's API local and do not expose it to the internet, untrusted networks, or other users. The current API does not enforce Supabase session authentication and per-user authorization on all routes.
-- Permission switches, approval cards, and Emergency Lock are application-level safeguards in the current implementation, not a hardened server-side authorization boundary. Do not rely on them for isolation from untrusted clients.
+- Keep Tokyo's API local and do not expose it to the internet, untrusted networks, or other users. Cloud data routes now validate a Supabase user access token and scope database operations to that user. Local chat and offline functions remain available without cloud authentication; the local API is not a general multi-user service.
+- Permission switches, approval cards, and Emergency Lock are application-level safeguards in the current implementation, not a hardened server-side authorization boundary. OS device-action endpoints are disabled by default until explicitly opted into for controlled local development. Do not rely on them for isolation from untrusted clients.
 - Use only non-sensitive test data while developing, especially with optional cloud synchronization. Local storage is not an encrypted secrets vault.
 - Keep service-role keys, OpenAI keys, and research keys server-side; never commit credentials or add them to `EXPO_PUBLIC_*` variables.
 - Configured external services may receive request content. Review their data handling before sending private notes, files, or conversations.
 
-See [Contributing](CONTRIBUTING.md) for responsible reporting and safety-related changes.
+Only loopback hosts and local development origins are supported; the API enforces a 2 MB JSON request limit. Origin allowlisting is not authentication against another local process. See [SECURITY.md](SECURITY.md) before enabling any device actions.
 
 ## Easiest Start on Windows
 
@@ -162,14 +162,17 @@ OPENAI_MODEL=gpt-4.1-mini
 RESEARCH_PROVIDER=tavily
 RESEARCH_API_KEY=your-search-provider-key
 SUPABASE_URL=https://your-project-ref.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
+SUPABASE_ANON_KEY=your-supabase-anon-or-publishable-key
+TOKYO_TRUSTED_ORIGINS=
+TOKYO_ENABLE_DEVICE_ACTIONS=false
+TOKYO_SAFE_WORKSPACE=
 ```
 
 Supported `RESEARCH_PROVIDER` values: `tavily`, `brave`, `serpapi`, `bing`.
 
 Leave values blank for local/demo mode. Missing OpenAI or Supabase keys should not stop the app from opening.
 
-Never put `OPENAI_API_KEY`, `RESEARCH_API_KEY`, or `SUPABASE_SERVICE_ROLE_KEY` in a frontend `EXPO_PUBLIC_` variable.
+Never put `OPENAI_API_KEY`, `RESEARCH_API_KEY`, or a Supabase service-role/secret key in a frontend variable. The local API does not use service-role keys. Remove legacy service-role entries from local app configuration. Use `TOKYO_TRUSTED_ORIGINS` for an exact comma-separated list of HTTP loopback frontend origins if desired; otherwise the existing localhost web port range 8082–8131 is accepted.
 
 ## Demo / Local Mode
 
@@ -195,7 +198,7 @@ The calm banner `Demo AI active` means Tokyo is using the local fallback. It is 
 - Study Mode generates simple explanations, short notes, exam-style answers, quizzes, flashcards, and step-by-step study plans, then saves them to Notes.
 - Coding Helper generates starter code, explains code, gives debug checklists, creates small project plans, and saves snippets to Notes.
 - PDF Notes Studio imports text-based PDFs locally, extracts page text, creates study notes, flashcards, MCQs, glossary terms, exam questions, page-referenced Q&A, and exports/saves generated notes.
-- File Workspace uses one configured safe folder only. In the desktop app it can open a folder picker; browser mode keeps a manual path fallback. It searches filenames, previews top-level files, tests access, opens approved files/folders, and creates text files after confirmation.
+- File Workspace uses one server-configured folder only. Device-action routes are disabled by default (see Laptop Actions below). It searches filenames, previews top-level files, tests access, opens approved files/folders, and creates text files after confirmation.
 - Clipboard Helper reads clipboard text only after pressing Paste, then summarizes, rewrites professionally, shortens, makes friendlier, fixes grammar, translates to Urdu/Roman Urdu, sends text to Chat, or saves it as a note.
 - Dashboard shows mode status, AI/OpenAI status, Supabase status, today's tasks, recent notes, memory count, activity, permissions, Emergency Lock, and quick actions.
 
@@ -206,7 +209,7 @@ Open `PDF Notes` from the sidebar.
 What works now:
 
 - Browser mode: use `Upload PDF`.
-- Desktop mode: use `Choose PDF` to pick a local `.pdf` file through Electron.
+- Desktop mode: use `Choose PDF` to pick a local `.pdf` file through Electron. Native path extraction is limited to the server-configured workspace, 20 MB and 200 pages; browser Upload PDF can be used for other user-selected files. The JSON request limit also applies to AI generation.
 - Text is extracted page by page and stored locally as session metadata and generated notes. The PDF binary is not stored in local storage.
 - Local mode generates easy notes, chapter summaries, important definitions, key points, exam-style questions, flashcards, MCQs, a glossary, a revision checklist, and page-referenced PDF Q&A.
 - `Save to Notes` stores the generated PDF notes in the normal Notes screen.
@@ -224,7 +227,7 @@ Privacy behavior:
 
 Tokyo can detect simple action requests in chat and show an approval card in the normal application flow. These UI approvals are not a substitute for server-side authorization; see [Security and privacy](#security-and-privacy).
 
-Supported now:
+Available in the normal UI flow (OS-level actions require an explicit development opt-in):
 
 - Open allowlisted apps: Notepad, Calculator, Paint, Chrome/default browser, VS Code, File Explorer.
 - Open websites in the default browser: YouTube, Google, Gmail, ChatGPT, Supabase, GitHub, and valid custom URLs.
@@ -245,11 +248,16 @@ Disabled intentionally:
 
 Emergency Lock disables app launching, website opening, file workspace access, clipboard helper, browser automation, device-control placeholders, and system-command placeholders. Chat, notes, planner viewing, and ordinary local data management remain available.
 
-Configure the safe file workspace in Settings or the File Workspace screen. File actions stay disabled until a folder is saved. The app suggests this folder, but it will not use it until you approve/save it:
+Device action endpoints return `DEVICE_ACTIONS_DISABLED` by default. Keep this default for ordinary use. Developers testing on a non-sensitive local machine can set `TOKYO_ENABLE_DEVICE_ACTIONS=true` in their server-only environment after reviewing [SECURITY.md](SECURITY.md), then restart the app. This switch is not an independent approval or permission mechanism.
+
+The server fixes the approved workspace to `TOKYO_SAFE_WORKSPACE` (an absolute path), or defaults to:
 
 ```text
 Documents\Tokyo Personal AI Workspace
 ```
+
+Choose/save the same folder in File Workspace. Requests cannot select another root. File creation is limited to new .txt files; existing files are not overwritten. Native PDF extraction also requires the approved root. Browser PDF upload remains available.
+
 
 ## Add OpenAI Later
 
@@ -268,7 +276,7 @@ Do not expose the OpenAI key in frontend code or any `EXPO_PUBLIC_` variable.
 ## Add Supabase Later
 
 1. Create a Supabase project.
-2. Run the SQL migration listed below.
+2. Run both SQL migrations listed below in order.
 3. Add frontend-safe auth values:
 
 ```text
@@ -276,11 +284,11 @@ EXPO_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
 EXPO_PUBLIC_SUPABASE_ANON_KEY=your-supabase-anon-or-publishable-key
 ```
 
-4. For server-side API sync, add server-only values:
+4. For user-scoped API sync, add the URL and the same public anon/publishable key on the backend:
 
 ```text
 SUPABASE_URL=https://your-project-ref.supabase.co
-SUPABASE_SERVICE_ROLE_KEY=your-server-side-service-role-key
+SUPABASE_ANON_KEY=your-supabase-anon-or-publishable-key
 ```
 
 5. Restart the app.
@@ -303,7 +311,7 @@ It creates or updates:
 - `permissions`
 - `settings`
 
-The migration also enables RLS policies using `auth.uid()::text = user_id`.
+The core migration enables ownership RLS using `auth.uid()::text = user_id`. Afterwards apply `supabase/migrations/20261226_profiles_and_memory_sync.sql` to create the profile table, support memory enable/disable and make repeated offline memory imports idempotent. Use a test database first. Existing duplicates are not automatically deleted.
 
 ## Forgot Password
 
@@ -407,7 +415,7 @@ Replace `<OwningProcess>` with the number shown by the first command. Do not sto
 - OpenAI is missing: leave `OPENAI_API_KEY` blank for local mode. Tokyo will use useful fallback replies. Add the key to server `.env` only when you want real OpenAI replies.
 - Supabase is missing or tables are not created: use Demo Mode. Local chat, notes, memories, planner tasks, settings, permissions, and logs still work.
 - Google login is not configured: use email auth if Supabase is configured, or `Continue as Demo User`. The Google button should show a setup message instead of crashing.
-- File actions say `SAFE_WORKSPACE_REQUIRED`: open File Workspace or Settings, save a safe folder, enable the file permissions you need, then approve the action again.
+- File actions say `DEVICE_ACTIONS_DISABLED` or `WORKSPACE_NOT_APPROVED`: this is intentional. Review Laptop Actions and Security, and use only the server-configured folder in controlled development.
 - Notepad/website actions do nothing: make sure Emergency Lock is off, the matching permission is enabled, and you clicked Approve on the chat action card.
 - Clipboard helper is blocked: turn off Emergency Lock and enable Clipboard helper in Permissions. Clipboard is read only when you press Paste.
 - PDF upload fails with an OCR message: the PDF is probably scanned or image-based. Text PDF extraction works now; OCR is not implemented yet.
@@ -428,6 +436,12 @@ release/win-unpacked/Tokyo Personal AI.exe
 ```
 
 `npm run desktop:pack` creates only the unpacked app folder for quick testing.
+
+## Testing and roadmap
+
+Run the dependency-free backend regression tests with `npm test`. For the frontend, install dependencies with `npm ci`, then run `npm run typecheck` and `npm run build:web`. The CI definition also covers Linux and Windows backend tests. A passing backend suite does not establish production security or validate live provider integrations.
+
+See [ROADMAP.md](ROADMAP.md) for prioritized work and [CHANGELOG.md](CHANGELOG.md) for changes.
 
 ## Contributing
 

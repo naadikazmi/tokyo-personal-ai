@@ -1,14 +1,25 @@
 import type { ActionResult, ChatMessage, Memory, PdfGeneratedNotes, PdfPageText, ResearchReport, SystemHealth } from '../types/app';
 
-const defaultApiBaseUrl =
-  typeof window !== 'undefined' ? `${window.location.protocol}//${window.location.hostname}:8083` : 'http://localhost:8083';
+import { getSupabase } from './supabase';
+
+const defaultApiBaseUrl = 'http://127.0.0.1:8083';
+
+function safeApiBaseUrl(candidate: string | undefined) {
+  if (!candidate) return null;
+  try {
+    const url = new URL(candidate.trim());
+    if (url.protocol !== 'http:' || !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname) ||
+        url.username || url.password || url.pathname !== '/' || url.search || url.hash) return null;
+    return url.origin;
+  } catch {
+    return null;
+  }
+}
 
 const runtimeApiBaseUrl =
-  typeof window !== 'undefined'
-    ? new URLSearchParams(window.location.search).get('apiBaseUrl')?.trim() || ''
-    : '';
-
-export const apiBaseUrl = (runtimeApiBaseUrl || process.env.EXPO_PUBLIC_API_BASE_URL?.trim() || defaultApiBaseUrl).replace(/\/$/, '');
+  typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('apiBaseUrl')?.trim() : undefined;
+export const apiBaseUrl =
+  safeApiBaseUrl(runtimeApiBaseUrl) || safeApiBaseUrl(process.env.EXPO_PUBLIC_API_BASE_URL) || defaultApiBaseUrl;
 
 export class ApiError extends Error {
   status: number;
@@ -28,19 +39,35 @@ async function request<T>(
   config: { suppressConsoleError?: boolean } = {},
 ): Promise<T> {
   let response: Response;
+  const headers = new Headers(options.headers);
+  headers.set('Content-Type', 'application/json');
+  // Only cloud-backed routes need a user access token; do not forward refresh tokens.
+  const needsSession = path.startsWith('/api/memories') || path.startsWith('/api/avatars') ||
+    path.startsWith('/api/activity-logs') || path === '/api/research' ||
+    path === '/api/permissions/update' || path === '/api/emergency-lock';
+  if (needsSession) {
+    const supabase = getSupabase();
+    if (supabase) {
+      const { data } = await supabase.auth.getSession();
+      if (data.session?.access_token) headers.set('Authorization', `Bearer ${data.session.access_token}`);
+    }
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 90000);
   try {
     response = await fetch(`${apiBaseUrl}${path}`, {
       ...options,
-      headers: {
-        'Content-Type': 'application/json',
-        ...(options.headers ?? {}),
-      },
+      headers,
+      signal: options.signal ?? controller.signal,
     });
   } catch (error) {
     if (!config.suppressConsoleError) {
       console.error(`API request failed before response: ${path}`, error);
     }
+    if (controller.signal.aborted) throw new ApiError('Request timed out. Please try again.', 0, 'API_TIMEOUT');
     throw new ApiError('Local API server is not reachable. Start it with npm run api or npm run dev.', 0, 'API_UNREACHABLE');
+  } finally {
+    clearTimeout(timeout);
   }
 
   const payload = await response.json().catch(() => ({}));
@@ -91,14 +118,18 @@ export async function testSupabaseApi(userId: string) {
 }
 
 export async function executeBackendAction(type: string, payload: Record<string, string>) {
-  return request<ActionResult>('/api/actions/execute', {
-    method: 'POST',
-    body: JSON.stringify({ type, payload }),
-  });
+  try {
+    return await request<ActionResult>('/api/actions/execute', {
+      method: 'POST',
+      body: JSON.stringify({ type, payload }),
+    });
+  } catch (error) {
+    return { ok: false, message: error instanceof Error ? error.message : 'Device action failed.' };
+  }
 }
 
 export async function getBackendActionStatus() {
-  return request<{ desktop: boolean; platform: string; safeWorkspace: string }>('/api/actions/status');
+  return request<{ desktop: boolean; platform: string; safeWorkspace: string; deviceActionsEnabled: boolean }>('/api/actions/status');
 }
 
 export async function extractLocalPdfFile(filePath: string) {

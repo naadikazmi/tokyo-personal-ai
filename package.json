@@ -34,7 +34,9 @@
     "desktop:pack": "node scripts/desktop-build.js pack",
     "android": "expo start --android",
     "ios": "expo start --ios",
-    "web": "expo start --web --port 8082"
+    "web": "expo start --web --port 8082",
+    "test": "node --test tests/security.test.cjs tests/api-smoke.test.cjs",
+    "typecheck": "tsc --noEmit"
   },
   "private": true
 }

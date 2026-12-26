@@ -26,6 +26,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
   const [settings, setSettings] = useState<UserSettings | null>(null);
   const [permissions, setPermissions] = useState<PermissionSettings | null>(null);
   const [defaultWorkspace, setDefaultWorkspace] = useState('');
+  const [deviceActionsEnabled, setDeviceActionsEnabled] = useState(false);
   const [workspaceFolder, setWorkspaceFolder] = useState('');
   const [search, setSearch] = useState('');
   const [fileName, setFileName] = useState('tokyo-note.txt');
@@ -48,6 +49,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
     try {
       const status = await getBackendActionStatus();
       setDefaultWorkspace(status.safeWorkspace);
+      setDeviceActionsEnabled(status.deviceActionsEnabled === true);
     } catch {
       setDefaultWorkspace('Documents\\Tokyo Personal AI Workspace');
     }
@@ -55,8 +57,8 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
 
   const activeFolder = workspaceFolder.trim();
   const workspaceMissing = !activeFolder;
-  const fileReadBlocked = emergencyLocked || workspaceMissing || !permissions?.file_read_access;
-  const fileWriteBlocked = emergencyLocked || workspaceMissing || !permissions?.file_write_access;
+  const fileReadBlocked = !deviceActionsEnabled || emergencyLocked || workspaceMissing || !permissions?.file_read_access;
+  const fileWriteBlocked = !deviceActionsEnabled || emergencyLocked || workspaceMissing || !permissions?.file_write_access;
 
   const saveWorkspace = async () => {
     if (!settings) return;
@@ -92,6 +94,10 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
   };
 
   const testAccess = async () => {
+    if (!deviceActionsEnabled) {
+      setNotice('Device actions are disabled by the local API. See the README for controlled development setup.');
+      return;
+    }
     if (workspaceMissing) {
       notifyUser('Workspace folder required', 'Save or enter a safe folder first.');
       return;
@@ -214,6 +220,7 @@ export function WorkspaceScreen({ emergencyLocked, userId }: Props) {
   return (
     <Screen>
       <Text style={styles.heading}>File Workspace</Text>
+      {!deviceActionsEnabled ? <Text style={styles.help}>Device actions are disabled by the backend for safety. See the README for local development setup.</Text> : null}
       <Text style={styles.help}>
         Tokyo only accesses one safe folder. It searches filenames, opens approved paths, and creates text files after confirmation.
       </Text>

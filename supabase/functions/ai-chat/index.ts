@@ -19,7 +19,21 @@ Deno.serve(async (request) => {
     return new Response('ok', { headers: corsHeaders });
   }
 
+  if (request.method !== 'POST') return json({ error: 'Method not allowed.' }, 405);
+
   try {
+    // Verify a real signed-in user even if gateway JWT verification is misconfigured.
+    const token = /^Bearer ([^\s]+)$/i.exec(request.headers.get('Authorization') ?? '')?.[1];
+    const supabaseUrl = Deno.env.get('SUPABASE_URL');
+    const publicKey = Deno.env.get('SUPABASE_ANON_KEY');
+    if (!token) return json({ error: 'Authentication required.' }, 401);
+    if (!supabaseUrl || !publicKey) return json({ error: 'Authentication is not configured.' }, 503);
+    const auth = await fetch(new URL('/auth/v1/user', supabaseUrl), {
+      headers: { apikey: publicKey, Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!auth.ok || !(await auth.json()).id) return json({ error: 'Invalid session.' }, 401);
+
     const openAiKey = Deno.env.get('OPENAI_API_KEY');
     const model = Deno.env.get('OPENAI_MODEL') ?? 'gpt-4.1-mini';
 
@@ -27,7 +41,12 @@ Deno.serve(async (request) => {
       return json({ error: 'OPENAI_API_KEY is not configured.' }, 500);
     }
 
-    const body = await request.json();
+    const maxBytes = 2 * 1024 * 1024;
+    if (Number(request.headers.get('content-length') ?? 0) > maxBytes) return json({ error: 'Request too large.' }, 413);
+    const raw = await request.text();
+    if (new TextEncoder().encode(raw).length > maxBytes) return json({ error: 'Request too large.' }, 413);
+    const body = JSON.parse(raw);
+    if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Invalid JSON object.' }, 400);
     const messages = sanitizeMessages(body.messages ?? []);
     const memories = sanitizeMemories(body.memories ?? []);
     const systemPrompt =
@@ -41,6 +60,7 @@ Deno.serve(async (request) => {
 
     const response = await fetch('https://api.openai.com/v1/responses', {
       method: 'POST',
+      signal: AbortSignal.timeout(45000),
       headers: {
         Authorization: `Bearer ${openAiKey}`,
         'Content-Type': 'application/json',
@@ -62,8 +82,7 @@ Deno.serve(async (request) => {
     });
 
     if (!response.ok) {
-      const errorText = await response.text();
-      return json({ error: errorText }, response.status);
+      return json({ error: 'AI provider request failed.' }, response.status);
     }
 
     const data = await response.json();
