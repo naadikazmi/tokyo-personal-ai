@@ -1,11 +1,59 @@
 # Tokyo Personal AI
 
-A desktop-first Windows personal AI assistant built with Expo SDK 56, Expo Web, React Native, TypeScript, a local Node
-API server, optional Supabase/OpenAI, and Electron desktop packaging.
+A local-first personal AI assistant for Windows, with browser and Electron desktop experiences built using Expo SDK 56, React Native, TypeScript, and a Node.js API. Optional OpenAI, research-provider, and Supabase integrations extend the local experience.
 
-Tokyo is local-first. Chat, notes, PDF Notes Studio, planner tasks, memories, permissions, study tools, coding help, research outlines, clipboard helper, file workspace, and activity logs work
-without Supabase. OpenAI is optional: when `OPENAI_API_KEY` exists, the backend uses it; when it is missing, the backend
-returns useful local fallback replies instead of blocking chat.
+**Status:** Early-stage personal project; intended for local, single-user development. Not a production-ready multi-user service.
+
+[Getting started](#easiest-start-on-windows) · [Configuration](#environment-variables) · [Features](#practical-features) · [Architecture](#architecture) · [Troubleshooting](#troubleshooting) · [Contributing](CONTRIBUTING.md) · [MIT License](LICENSE)
+
+## Overview
+
+- AI chat, notes, planner, memories, study tools, coding assistance, PDF notes, and research.
+- Optional cloud authentication, storage, and live AI responses; local/demo alternatives are available when credentials are not configured.
+- Windows desktop packaging with a local API, limited workspace access, permission controls, and an Emergency Lock.
+
+## Requirements
+
+- Windows for the desktop launcher, Electron builds, and supported laptop actions.
+- Node.js 22 LTS or newer and npm.
+- Git for cloning the repository.
+- Optional: your own Supabase project, OpenAI API key, and supported search-provider credentials.
+
+## Quick start
+
+```powershell
+git clone https://github.com/naadikazmi/tokyo-personal-ai.git
+cd tokyo-personal-ai
+npm install
+Copy-Item .env.example .env
+npm run dev
+```
+
+Use local/demo mode without filling in optional credentials. The development launcher prints the browser and API URLs; use the printed ports if the defaults are occupied.
+
+## Architecture
+
+| Path | Responsibility |
+| --- | --- |
+| `App.tsx` and `src/screens/` | Application shell and user-facing screens |
+| `src/components/` | Reusable interface and avatar components |
+| `src/lib/` | Auth, API client, local storage, permissions, assistant helpers, and other service logic |
+| `server/` | Local Node.js API, assistant/provider integrations, and development orchestration |
+| `desktop/` | Electron main process, preload bridge, and desktop development launcher |
+| `supabase/` | Database schema and migration; optional AI chat edge function |
+| `scripts/` | Windows startup and desktop packaging scripts |
+
+Typical request flow: browser or Electron UI → local Node.js API → local response or a configured external service. Supabase authentication is handled by the frontend Supabase client; data can also be stored locally. The demo session is not a substitute for authenticated access.
+
+## Security and privacy
+
+- Keep Tokyo's API local and do not expose it to the internet, untrusted networks, or other users. The current API does not enforce Supabase session authentication and per-user authorization on all routes.
+- Permission switches, approval cards, and Emergency Lock are application-level safeguards in the current implementation, not a hardened server-side authorization boundary. Do not rely on them for isolation from untrusted clients.
+- Use only non-sensitive test data while developing, especially with optional cloud synchronization. Local storage is not an encrypted secrets vault.
+- Keep service-role keys, OpenAI keys, and research keys server-side; never commit credentials or add them to `EXPO_PUBLIC_*` variables.
+- Configured external services may receive request content. Review their data handling before sending private notes, files, or conversations.
+
+See [Contributing](CONTRIBUTING.md) for responsible reporting and safety-related changes.
 
 ## Easiest Start on Windows
 
@@ -174,7 +222,7 @@ Privacy behavior:
 
 ## Laptop Actions
 
-Tokyo can detect simple action requests in chat and show an approval card before anything runs.
+Tokyo can detect simple action requests in chat and show an approval card in the normal application flow. These UI approvals are not a substitute for server-side authorization; see [Security and privacy](#security-and-privacy).
 
 Supported now:
 
@@ -280,6 +328,8 @@ Do not use the Supabase `service_role` key in the Expo app. Only use the public 
 
 ## Safety Rules
 
+These are project design requirements and intended UI behavior; see [Security and privacy](#security-and-privacy) for current enforcement limitations.
+
 - No full device access by default.
 - Powerful future actions require permission gates plus visible user approval.
 - Emergency lock disables risky permissions immediately.
@@ -292,7 +342,7 @@ Do not use the Supabase `service_role` key in the Expo app. Only use the public 
 
 ## Permissions
 
-Tokyo stores permissions locally in Demo/Local Mode and can sync them later when Supabase is configured.
+These settings control the ordinary app experience, not an independent security boundary. Tokyo stores permissions locally in Demo/Local Mode and can sync them later when Supabase is configured.
 
 Current permission categories:
 
@@ -378,3 +428,11 @@ release/win-unpacked/Tokyo Personal AI.exe
 ```
 
 `npm run desktop:pack` creates only the unpacked app folder for quick testing.
+
+## Contributing
+
+Bug reports, documentation improvements, and focused pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) before submitting changes. Start with the existing [issues](https://github.com/naadikazmi/tokyo-personal-ai/issues) and discuss significant feature or permission changes before implementation.
+
+## License
+
+Original project contributions are available under the [MIT License](LICENSE). The existing Expo copyright notice is retained. Third-party libraries, assets, and other separately licensed material remain subject to their respective terms. This license does not grant rights to third-party services, model outputs, or branding.
