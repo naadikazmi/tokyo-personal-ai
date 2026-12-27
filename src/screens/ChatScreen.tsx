@@ -435,10 +435,10 @@ export function ChatScreen({ emergencyLocked, onAvatarStateChange, onNavigate, u
             <Text style={styles.heading}>{settings?.assistant_name ?? 'Tokyo'} Chat</Text>
             <Text style={styles.subheading}>{settings?.tone ?? 'Friendly'} mode with voice structure ready</Text>
             <View style={styles.voiceRow}>
-              <Pressable onPress={() => activateVoicePlaceholder('microphone')} style={styles.iconButton}>
+              <Pressable accessibilityRole="button" onPress={() => activateVoicePlaceholder('microphone')} style={styles.iconButton}>
                 <Text style={styles.iconText}>Mic</Text>
               </Pressable>
-              <Pressable onPress={() => activateVoicePlaceholder('speaker')} style={styles.iconButton}>
+              <Pressable accessibilityRole="button" onPress={() => activateVoicePlaceholder('speaker')} style={styles.iconButton}>
                 <Text style={styles.iconText}>Speak</Text>
               </Pressable>
               <Text style={styles.voiceText}>Voice mode coming soon</Text>
@@ -449,6 +449,7 @@ export function ChatScreen({ emergencyLocked, onAvatarStateChange, onNavigate, u
             {quickActions.map((action) => (
               <Pressable
                 key={action.label}
+                accessibilityRole="button"
                 onPress={() => handleQuickAction(action.label, action.prompt, action.tab)}
                 style={styles.quickButton}
               >
@@ -626,13 +627,13 @@ function MessageTools({
   };
   return (
     <View style={styles.messageTools}>
-      <Pressable onPress={copy} style={styles.toolButton}>
+      <Pressable accessibilityRole="button" onPress={copy} style={styles.toolButton}>
         <Text style={styles.toolText}>Copy</Text>
       </Pressable>
-      <Pressable onPress={onSave} style={styles.toolButton}>
+      <Pressable accessibilityRole="button" onPress={onSave} style={styles.toolButton}>
         <Text style={styles.toolText}>Save to Notes</Text>
       </Pressable>
-      <Pressable onPress={onExplain} style={styles.toolButton}>
+      <Pressable accessibilityRole="button" onPress={onExplain} style={styles.toolButton}>
         <Text style={styles.toolText}>Explain</Text>
       </Pressable>
     </View>
